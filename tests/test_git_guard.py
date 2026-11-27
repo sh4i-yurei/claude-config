@@ -400,6 +400,10 @@ for cwd, cmd, who, reason in issue_tool_reason_cases:
         assert decision["permissionDecisionReason"] == (
             "Every queue task carries a project: tag and an item: tag, so it can be found by project and item (OpenRig team decision 16)."
         ), (cmd, decision)
+    elif reason == "send verify":
+        assert decision["permissionDecisionReason"] == (
+            "rig send needs --verify, which checks that the message left the seat's input box and presses one checked Enter if it didn't: rig send --verify <address> \"<one line>\" (OpenRig team decision 13)."
+        ), (cmd, decision)
     elif reason.startswith("unknown rig option "):
         word = reason.removeprefix("unknown rig option ")
         assert decision["permissionDecisionReason"] == (
@@ -466,6 +470,8 @@ for cwd, cmd, who, reason in issue_tool_reason_cases:
         assert decision["permissionDecisionReason"] == (
             f"The guard can't judge this sudo command: the option {word} has no value."
         ), (cmd, decision)
+    else:
+        raise AssertionError((cmd, "unknown reason label", reason))
 # Failures in the hook must be valid deny decisions, including an import failure.
 for raw in ("{}", "[]", "not-json", json.dumps({"cwd": INFRA, "tool_input": {}})):
     run = subprocess.run(

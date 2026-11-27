@@ -135,6 +135,7 @@ Under the strict policy the guard refuses every push, including git send-pack an
 Under both policies the guard refuses git worktree remove with --force while the worktree holds modified or untracked files, because they exist nowhere else.
 The guard refuses AI attribution in a commit message it can read.
 The guard refuses a new queue task without a project tag and an item tag.
+Under both policies the guard refuses rig send without --verify, which checks that the message left the seat's input box.
 For an `rtk` command, the guard judges every command RTK could run.
 The guard reads built-in `gh` commands and aliases from
 `hooks/gh-command-tree-2.97.0.json`. It resolves each command word to its canonical
