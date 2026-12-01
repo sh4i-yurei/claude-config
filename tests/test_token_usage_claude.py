@@ -71,6 +71,31 @@ def test_explicit_projects_after_chdir(claude, monkeypatch, tmp_path, tree):
     assert_expected(out, tree)
 
 
+def test_numeric_first_timestamp_sorts_as_empty_start(claude, monkeypatch, tmp_path):
+    source = FIXTURES / "projects/-var-home-sh4i-yurei-Documents-claude-config"
+    first = "a7c1e2f4-3b5d-4e6f-8a9b-0c1d2e3f4a51.jsonl"
+    second = "b8d2f3a5-4c6e-4f70-9b8c-1d2e3f4a5b62.jsonl"
+    project = tmp_path / "projects/p"
+    project.mkdir(parents=True)
+    shutil.copyfile(source / second, project / second)
+    (project / first).write_text(
+        '{"type":"queue-operation","timestamp":1795600000}\n'
+        + (source / first).read_text()
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.chdir(out)
+
+    assert claude.main(["--projects", str(tmp_path / "projects")]) == 0
+    for name, count in (("items.jsonl", 77), ("calls.jsonl", 8)):
+        records = [json.loads(line) for line in (out / name).read_text().splitlines()]
+        assert len(records) == count
+        assert list(dict.fromkeys(record["f"] for record in records)) == [
+            f"p/{first}",
+            f"p/{second}",
+        ]
+
+
 def test_output_folder_at_call_time(claude, monkeypatch, tmp_path):
     out = tmp_path / "out"
     current = tmp_path / "current"

@@ -188,6 +188,34 @@ def test_window_unreadable_starts(codex, monkeypatch, tmp_path, capsys, local_zo
     assert_filtered(output, {"S18"})
 
 
+def test_window_non_object_payload(codex, monkeypatch, tmp_path, capsys, local_zone):
+    local_zone("CST6")
+    sessions = tmp_path / "sessions"
+    copy_session(sessions, "S18")
+    malformed = sessions / "2026/11/20"
+    malformed.mkdir(parents=True)
+    for name, payload in (("text", "not an object"), ("list", ["x"])):
+        (malformed / f"{name}.jsonl").write_text(
+            json.dumps(
+                {
+                    "timestamp": "2026-11-20T10:00:00.000Z",
+                    "type": "session_meta",
+                    "payload": payload,
+                }
+            )
+            + "\n"
+        )
+    output = tmp_path / "output"
+    output.mkdir()
+    monkeypatch.chdir(output)
+
+    assert codex.main(["--sessions", str(sessions), "--since", "2026-11-01"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "left out 2 session file(s) with no readable start\n"
+    assert_filtered(output, {"S18"})
+
+
 def test_window_first_session_meta(codex, monkeypatch, tmp_path, capsys, local_zone):
     local_zone("CST6")
     sessions = tmp_path / "sessions"

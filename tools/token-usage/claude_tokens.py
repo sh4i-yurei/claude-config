@@ -272,7 +272,8 @@ def main(argv=None):
             for line in fh:
                 if '"timestamp"' in line:
                     try:
-                        return json.loads(line).get("timestamp") or ""
+                        value = json.loads(line).get("timestamp")
+                        return value if isinstance(value, str) else ""
                     except Exception:
                         pass
         return ""

@@ -139,6 +139,8 @@ def main(argv=None):
                     record = json.loads(line)
                     if record.get("type") == "session_meta":
                         payload = record.get("payload") or {}
+                        if not isinstance(payload, dict):
+                            payload = {}
                         value = payload.get("timestamp")
                         if isinstance(value, str):
                             try:
