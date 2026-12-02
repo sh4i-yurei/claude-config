@@ -14,12 +14,17 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import URLError
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import vault_item
 
 sys.modules["vault_item"] = vault_item
+from tools import secret_store
+
+sys.modules["secret_store"] = secret_store
 from tools import secret_load
 from tests.fixtures.secret_load.fake_openbao import FakeOpenBao
 
@@ -1550,6 +1555,30 @@ class SecretLoadTests(unittest.TestCase):
                 runpy.run_path(str(ROOT / "tools/secret_load.py"), run_name="__main__")
         self.assertEqual(outcome.exception.code, 0)
         self.assertIn("usage: secret-load", stdout.getvalue())
+
+    def test_write_connection_drops_before_openbao_receives_it(self):
+        def dropped(request, *args, **kwargs):
+            if (
+                request.get_method() == "POST"
+                and "/v1/secret/data/" in request.full_url
+            ):
+                raise URLError("dummy-dropped")
+            return urlopen(request, *args, **kwargs)
+
+        with patch.object(secret_store, "urlopen", side_effect=dropped):
+            self.assertEqual(
+                self.load(),
+                (
+                    1,
+                    "login: 200\nrevoke: 204\n",
+                    "secret-load: cannot reach OpenBao: <urlopen error dummy-dropped>\n",
+                ),
+            )
+        self.assertEqual(self.bao.entries, {})
+        self.assertEqual(
+            self.bao.requests[-1],
+            ("POST", "/v1/auth/token/revoke-self", "dummy-bao-token-7777", None),
+        )
 
 
 if __name__ == "__main__":
