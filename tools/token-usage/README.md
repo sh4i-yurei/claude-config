@@ -29,6 +29,26 @@ python3 ~/Documents/claude-config/tools/token-usage/simulate.py codex
 
 `claude_tokens.py --projects FOLDER` reads Claude Code project folders from `FOLDER`; without this option it reads `~/.claude/projects`. `--since WHEN` and `--until WHEN` keep the Claude sessions that started in that window, as they do for `codex_tokens.py`; a subagent goes with its session.
 
+## The weekly meter
+
+`meter.py` prints the current Claude token week's total, its pace against 73M tokens, the total by
+model, and the projected run-out. It recomputes the report from session files on every run and
+keeps no state. `--projects FOLDER` selects the Claude projects folder, `--now WHEN` sets the
+reporting time using an ISO 8601 date or date and time, and `--post` sends queue rows. Without
+`--post`, the report is printed only.
+
+With `--post`, the meter puts a routine row on Operator's queue when the week crosses its pace
+line and an urgent row when it crosses 85% of 73M tokens. A run during the 14:00 UTC hour also
+posts a daily report without a nudge.
+
+From the repository root, install the user timer by hand:
+
+```bash
+cp tools/token-usage/systemd/token-meter.service tools/token-usage/systemd/token-meter.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now token-meter.timer
+```
+
 - `claude_tokens.py` and `codex_tokens.py` parse the session files into `items.jsonl`,
   `calls.jsonl`, `cx_items.jsonl` and `cx_calls.jsonl`.
 - `analyze_claude.py` ranks what put tokens into Claude's context. Its modes are `top`, `tools`,

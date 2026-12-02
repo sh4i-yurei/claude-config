@@ -1,0 +1,7 @@
+[Unit]
+Description=Report the week's Claude tokens to Operator (Token baseline decision 14)
+
+[Service]
+Type=oneshot
+TimeoutStartSec=15min
+ExecStart=/usr/bin/python3 %h/Documents/claude-config/tools/token-usage/meter.py --post
