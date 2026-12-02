@@ -153,7 +153,7 @@ def main(argv=None, run=None):
             )
         )
 
-    failures = 0
+    status = 0
     for priority, summary, daily in pending:
         command = [
             "/bin/bash",
@@ -188,8 +188,8 @@ def main(argv=None, run=None):
         result = (run if run is not None else subprocess.run)(command)
         if result.returncode != 0:
             print(f"rig queue create exited {result.returncode}", file=sys.stderr)
-            failures += 1
-    return 1 if failures else 0
+            status = 1
+    return status
 
 
 if __name__ == "__main__":

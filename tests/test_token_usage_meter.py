@@ -481,6 +481,30 @@ def test_crossing_at_week_start(
     )
 
 
+def test_first_second_already_over_previous_line(meter, capsys, tmp_path, monkeypatch):
+    lines = report(
+        "2026-12-01T20:00Z",
+        "1.8",
+        "1.5",
+        "2.1",
+        "1.3",
+        [("alpha", "1.5")],
+        "runs out 2026-12-07T18:59Z at this week's average rate",
+    )
+    check_extracted_calls(
+        meter,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        "2026-12-01T20:00:00.5+00:00",
+        [
+            counted("2026-12-01T17:00:00+00:00", 100),
+            counted("2026-12-01T19:00:00+00:00", 1_500_000),
+        ],
+        lines,
+    )
+
+
 def test_equal_previous_line_crosses(meter, capsys, tmp_path, monkeypatch):
     lines = report(
         "2026-12-02T17:00Z",
