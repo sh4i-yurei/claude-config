@@ -28,7 +28,7 @@ def iso_time(value):
         raise argparse.ArgumentTypeError(
             f"not an ISO 8601 date or date and time: {value!r}"
         ) from None
-    return (moment.astimezone() if moment.tzinfo is None else moment).astimezone(UTC)
+    return moment.astimezone(UTC)
 
 
 def week_start(now):
@@ -51,7 +51,6 @@ def counted_calls(path, start, now):
                 continue
             if moment.tzinfo is None:
                 continue
-            moment = moment.astimezone(UTC)
             if start <= moment < now:
                 tokens = call["in"] + call["cw"] + call["out"]
                 calls.append((moment, call.get("model") or "unknown", tokens))
@@ -78,7 +77,7 @@ def main(argv=None, run=None):
             claude_tokens.main(["--projects", args.projects])
         finally:
             if previous is None:
-                os.environ.pop("TOKEN_USAGE_OUT", None)
+                del os.environ["TOKEN_USAGE_OUT"]
             else:
                 os.environ["TOKEN_USAGE_OUT"] = previous
         calls = counted_calls(Path(folder) / "calls.jsonl", start, now)
@@ -116,11 +115,9 @@ def main(argv=None, run=None):
             )
 
     previous_total = sum(tokens for moment, _, tokens in calls if moment < earlier)
-    previous_line = LIMIT * (earlier - start).total_seconds() / WEEK
-    crossed_line = total > line and (
-        earlier <= start or previous_total <= previous_line
-    )
-    crossed_mark = total > MARK and (earlier <= start or previous_total <= MARK)
+    previous_line = LIMIT * max((earlier - start).total_seconds(), 0) / WEEK
+    crossed_line = total > line and previous_total <= previous_line
+    crossed_mark = total > MARK and previous_total <= MARK
     if crossed_line:
         lines.append(f"crossed its line since {earlier.strftime(STAMP)}")
     if crossed_mark:
@@ -156,7 +153,7 @@ def main(argv=None, run=None):
             )
         )
 
-    failed = False
+    failures = 0
     for priority, summary, daily in pending:
         command = [
             "/bin/bash",
@@ -191,8 +188,8 @@ def main(argv=None, run=None):
         result = (run if run is not None else subprocess.run)(command)
         if result.returncode != 0:
             print(f"rig queue create exited {result.returncode}", file=sys.stderr)
-            failed = True
-    return 1 if failed else 0
+            failures += 1
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

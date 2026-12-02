@@ -242,6 +242,322 @@ def check(meter, capsys, root, now, expected, post=False, rows=(), codes=(), rc=
     assert fake.commands == list(rows)
 
 
+def check_extracted_calls(
+    meter, capsys, tmp_path, monkeypatch, now, records, expected, rows=()
+):
+    def extract(argv):
+        assert argv == ["--projects", str(tmp_path / "unused")]
+        (Path(os.environ["TOKEN_USAGE_OUT"]) / "calls.jsonl").write_text(
+            "".join(json.dumps(record) + "\n" for record in records)
+        )
+        return 0
+
+    monkeypatch.setattr(sys.modules["claude_tokens"], "main", extract)
+    check(meter, capsys, tmp_path / "unused", now, expected, post=True, rows=rows)
+
+
+def counted(ts, tokens, model="alpha"):
+    return {"new": True, "ts": ts, "model": model, "in": tokens, "cw": 0, "out": 0}
+
+
+def test_rounding_in_report_and_line_summary(meter, capsys, tmp_path, monkeypatch):
+    now = "2026-12-01T19:24:59.182225Z"
+    lines = report(
+        "2026-12-01T19:24Z",
+        "1.4",
+        "1.1",
+        "1.4",
+        "1.1",
+        [("alpha", "1.1")],
+        "runs out 2026-12-08T16:59Z at this week's average rate",
+        ["crossed its line since 2026-12-01T16:24Z"],
+    )
+    check_extracted_calls(
+        meter,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        now,
+        [counted("2026-12-01T18:00:00Z", 1_050_001)],
+        lines,
+        [row("routine", "Claude week over its line: 1.1M of 73.0M, line 1.1M", lines)],
+    )
+
+
+def test_rounding_in_daily_summary(meter, capsys, tmp_path, monkeypatch):
+    now = "2026-12-02T14:03:27.127430Z"
+    lines = report(
+        "2026-12-02T14:03Z",
+        "12.5",
+        "1.1",
+        "1.4",
+        "9.2",
+        [("alpha", "1.1")],
+    )
+    check_extracted_calls(
+        meter,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        now,
+        [counted("2026-12-02T12:00:00Z", 1_050_000)],
+        lines,
+        [
+            row(
+                "routine",
+                "Claude week report: 1.1M of 73.0M, line 9.2M",
+                lines,
+                daily=True,
+            )
+        ],
+    )
+
+
+def test_rounding_in_urgent_summary(meter, capsys, tmp_path, monkeypatch):
+    now = "2026-12-05T17:00:00Z"
+    lines = report(
+        "2026-12-05T17:00Z",
+        "57.1",
+        "63.1",
+        "86.4",
+        "41.7",
+        [("alpha", "63.1")],
+        "runs out 2026-12-06T08:08Z at this week's average rate",
+        [
+            "crossed its line since 2026-12-05T14:00Z",
+            "crossed 85% of 73.0M since 2026-12-05T14:00Z",
+        ],
+    )
+    check_extracted_calls(
+        meter,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        now,
+        [counted("2026-12-05T15:00:00Z", 63_050_001)],
+        lines,
+        [
+            row(
+                "urgent",
+                "Claude week past 85%: 63.1M of 73.0M; seats finish their step and park",
+                lines,
+            )
+        ],
+    )
+
+
+def test_equal_models_sort_by_name(meter, capsys, tmp_path, monkeypatch):
+    lines = report(
+        "2026-12-02T14:59Z",
+        "13.1",
+        "2.0",
+        "2.7",
+        "9.6",
+        [("alpha", "1.0"), ("zeta", "1.0")],
+    )
+    check_extracted_calls(
+        meter,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        "2026-12-02T14:59:00Z",
+        [
+            counted("2026-12-02T12:00:00Z", 1_000_000, "zeta"),
+            counted("2026-12-02T12:01:00Z", 1_000_000, "alpha"),
+        ],
+        lines,
+        [
+            row(
+                "routine",
+                "Claude week report: 2.0M of 73.0M, line 9.6M",
+                lines,
+                daily=True,
+            )
+        ],
+    )
+
+
+def test_runout_at_now_is_past(meter, capsys, tmp_path, monkeypatch):
+    lines = report(
+        "2026-12-02T17:00Z",
+        "14.3",
+        "73.0",
+        "100.0",
+        "10.4",
+        [("alpha", "73.0")],
+        "ran out 2026-12-02T17:00Z at this week's average rate",
+        [
+            "crossed its line since 2026-12-02T14:00Z",
+            "crossed 85% of 73.0M since 2026-12-02T14:00Z",
+        ],
+    )
+    check_extracted_calls(
+        meter,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        "2026-12-02T17:00:00Z",
+        [counted("2026-12-02T15:00:00Z", 73_000_000)],
+        lines,
+        [
+            row(
+                "urgent",
+                "Claude week past 85%: 73.0M of 73.0M; seats finish their step and park",
+                lines,
+            )
+        ],
+    )
+
+
+def test_call_at_previous_run_counts_as_new(meter, capsys, tmp_path, monkeypatch):
+    lines = report(
+        "2026-12-02T17:00Z",
+        "14.3",
+        "11.0",
+        "15.1",
+        "10.4",
+        [("alpha", "11.0")],
+        "runs out 2026-12-08T08:16Z at this week's average rate",
+        ["crossed its line since 2026-12-02T14:00Z"],
+    )
+    check_extracted_calls(
+        meter,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        "2026-12-02T17:00:00Z",
+        [counted("2026-12-02T14:00:00Z", 11_000_000)],
+        lines,
+        [
+            row(
+                "routine",
+                "Claude week over its line: 11.0M of 73.0M, line 10.4M",
+                lines,
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "tokens,priority,summary",
+    [
+        (7_000_000, "routine", "Claude week over its line: 7.0M of 73.0M, line 1.3M"),
+        (
+            63_000_000,
+            "urgent",
+            "Claude week past 85%: 63.0M of 73.0M; seats finish their step and park",
+        ),
+    ],
+)
+def test_crossing_at_week_start(
+    meter, capsys, tmp_path, monkeypatch, tokens, priority, summary
+):
+    lines = report(
+        "2026-12-01T20:00Z",
+        "1.8",
+        f"{tokens / 1e6:.1f}",
+        f"{100 * tokens / 73_000_000:.1f}",
+        "1.3",
+        [("alpha", f"{tokens / 1e6:.1f}")],
+        "runs out 2026-12-03T00:17Z at this week's average rate"
+        if tokens == 7_000_000
+        else "runs out 2026-12-01T20:28Z at this week's average rate",
+        ["crossed its line since 2026-12-01T17:00Z"]
+        + (
+            ["crossed 85% of 73.0M since 2026-12-01T17:00Z"]
+            if priority == "urgent"
+            else []
+        ),
+    )
+    check_extracted_calls(
+        meter,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        "2026-12-01T20:00:00Z",
+        [counted("2026-12-01T19:00:00Z", tokens)],
+        lines,
+        [row(priority, summary, lines)],
+    )
+
+
+def test_equal_previous_line_crosses(meter, capsys, tmp_path, monkeypatch):
+    lines = report(
+        "2026-12-02T17:00Z",
+        "14.3",
+        "11.1",
+        "15.2",
+        "10.4",
+        [("alpha", "11.1")],
+        "runs out 2026-12-08T06:28Z at this week's average rate",
+        ["crossed its line since 2026-12-02T14:00Z"],
+    )
+    check_extracted_calls(
+        meter,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        "2026-12-02T17:00:00Z",
+        [
+            counted("2026-12-02T13:59:00Z", 9_125_000),
+            counted("2026-12-02T14:01:00Z", 2_000_000),
+        ],
+        lines,
+        [
+            row(
+                "routine",
+                "Claude week over its line: 11.1M of 73.0M, line 10.4M",
+                lines,
+            )
+        ],
+    )
+
+
+def test_equal_previous_85_percent_crosses(meter, capsys, tmp_path, monkeypatch):
+    lines = report(
+        "2026-12-05T17:00Z",
+        "57.1",
+        "63.1",
+        "86.4",
+        "41.7",
+        [("alpha", "63.1")],
+        "runs out 2026-12-06T08:08Z at this week's average rate",
+        ["crossed 85% of 73.0M since 2026-12-05T14:00Z"],
+    )
+    check_extracted_calls(
+        meter,
+        capsys,
+        tmp_path,
+        monkeypatch,
+        "2026-12-05T17:00:00Z",
+        [
+            counted("2026-12-05T13:59:00Z", 62_050_000),
+            counted("2026-12-05T14:01:00Z", 1_000_001),
+        ],
+        lines,
+        [
+            row(
+                "urgent",
+                "Claude week past 85%: 63.1M of 73.0M; seats finish their step and park",
+                lines,
+            )
+        ],
+    )
+
+
+def test_help_describes_options(meter, capsys):
+    with pytest.raises(SystemExit) as error:
+        meter.main(["--help"])
+    assert error.value.code == 0
+    help_text = capsys.readouterr().out
+    assert (
+        "Report the current Claude token week and optionally post it to Operator."
+        in help_text
+    )
+    assert "--projects FOLDER" in help_text
+    assert "--now WHEN" in help_text
+
+
 @pytest.mark.parametrize(
     "now,expected",
     [
