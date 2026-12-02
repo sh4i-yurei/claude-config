@@ -58,7 +58,9 @@ subagent's or headless worker's file, "user" is the agent that started it.
   where it departed, especially after a compaction.
 
 Independent angles can run as separate read-only `claude -p` jobs in labelled panes, each given
-absolute file paths and one angle. A job's "current session" is its own, so never ask it to look at
+absolute file paths and one angle. Each job runs at the hard-debugging tier,
+`--model claude-opus-5-5 --effort high`; a job that only counts or extracts runs at the mechanical
+tier, `--model claude-haiku-5-5 --effort low`. A job's "current session" is its own, so never ask it to look at
 "this session".
 
 ## Report
