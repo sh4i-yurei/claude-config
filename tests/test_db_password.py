@@ -815,6 +815,132 @@ class DbPasswordTests(unittest.TestCase):
         self.assertEqual(process.stderr, "")
         self.assertEqual(" ".join(process.stdout.split()), HELP)
 
+    def test_help_in_process(self):
+        code, out, err = self.run_tool("--help")
+        self.assertEqual(code, 0)
+        self.assertEqual(" ".join(out.split()), HELP)
+        self.assertEqual(err, "")
+
+    def test_read_failure_and_failed_revoke(self):
+        self.bao.read_fault = "status-500"
+        self.bao.revoke_error = True
+        self.assertEqual(
+            self.run_default(),
+            (
+                1,
+                "login: 200\nrevoke: 500\n",
+                "db-password: OpenBao read failed with status 500\n",
+            ),
+        )
+
+    def test_version_change_and_failed_revoke(self):
+        self.bao.raise_version = True
+        self.bao.revoke_error = True
+        self.assertEqual(
+            self.run_default(),
+            (
+                1,
+                "login: 200\nrevoke: 500\n",
+                f"db-password: {OB} changed while writing; nothing written\n" + REFUSED,
+            ),
+        )
+
+    def test_write_error_and_failed_revoke(self):
+        self.bao.write_error = True
+        self.bao.revoke_error = True
+        self.assertEqual(
+            self.run_default(),
+            (1, f"login: 200\n{OB}: write 500\nrevoke: 500\n", REFUSED),
+        )
+
+    def test_readback_status_failure_and_failed_revoke(self):
+        owner = self.bao
+
+        class ArmReadFailure(list):
+            def append(self, request):
+                super().append(request)
+                if request[0] == "POST" and request[1].startswith("/v1/secret/data/"):
+                    owner.read_fault = "server-error"
+
+        self.bao.requests = ArmReadFailure()
+        self.bao.revoke_error = True
+        self.assertEqual(
+            self.run_default(),
+            (
+                1,
+                "login: 200\nrevoke: 500\n",
+                f"db-password: {OB}: OpenBao read failed with status 500\n" + READBACK,
+            ),
+        )
+
+    def test_stale_edit_and_failed_revoke(self):
+        self.environment["FAKE_BW_MODE"] = "concurrent"
+        self.bao.revoke_error = True
+        self.assertEqual(
+            self.run_default(),
+            (
+                1,
+                "login: 200\n" + GOOD_OB + "revoke: 500\n",
+                f"db-password: {VW} changed while writing; nothing written\n"
+                + RECOVERY,
+            ),
+        )
+
+    def test_lost_container_marker_and_failed_revoke(self):
+        marker = self.marker
+
+        class RemoveMarkerAfterReadback(list):
+            def append(self, request):
+                super().append(request)
+                if (
+                    request[0] == "GET"
+                    and request[1].startswith("/v1/secret/data/")
+                    and any(
+                        previous[0] == "POST"
+                        and previous[1].startswith("/v1/secret/data/")
+                        for previous in self
+                    )
+                ):
+                    marker.unlink(missing_ok=True)
+
+        self.bao.requests = RemoveMarkerAfterReadback()
+        self.bao.revoke_error = True
+        self.assertEqual(
+            self.run_default(),
+            (
+                1,
+                "login: 200\n" + GOOD_OB + "revoke: 500\n",
+                "db-password: bw runs only inside the dev container (distrobox enter dev)\n"
+                + RECOVERY,
+            ),
+        )
+
+    def test_late_sync_failure_and_failed_revoke(self):
+        self.environment["FAKE_BW_MODE"] = "late-sync-fails"
+        self.bao.revoke_error = True
+        self.assertEqual(
+            self.run_default(),
+            (
+                1,
+                "login: 200\n" + GOOD_OB + f"{VW}: write 0\nrevoke: 500\n",
+                "db-password: bw sync failed\n" + RECOVERY,
+            ),
+        )
+
+    def test_vaultwarden_readback_difference_and_failed_revoke(self):
+        self.environment["FAKE_BW_MODE"] = "readback-differs"
+        self.bao.revoke_error = True
+        self.assertEqual(
+            self.run_default(),
+            (
+                1,
+                "login: 200\n"
+                + GOOD_OB
+                + f"{VW}: write 0, read back 0, matches False, length 133\nrevoke: 500\n",
+                RECOVERY,
+            ),
+        )
+
     def test_help_via_entry(self):
         output = io.StringIO()
         with (
