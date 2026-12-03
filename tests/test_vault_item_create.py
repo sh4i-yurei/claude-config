@@ -277,10 +277,12 @@ class VaultItemCreateTests(unittest.TestCase):
             patch.dict(os.environ, self.environment, clear=True),
             patch.object(vault_item, "CONTAINER_MARKER", self.marker),
         ):
-            with self.assertRaisesRegex(
-                vault_item.VaultItemError, 'nothing from the vault for folder "Infra"'
-            ):
+            with self.assertRaises(vault_item.VaultItemError) as raised:
                 vault_item.list_folders("Infra")
+            self.assertEqual(
+                str(raised.exception),
+                'nothing from the vault for folder "Infra". Is it unlocked? Run vu.',
+            )
 
     def test_create_item_exit_status_and_missing_bw(self):
         with (
@@ -363,3 +365,18 @@ class VaultItemCreateTests(unittest.TestCase):
                     os.close(saved[1])
                 self.assertEqual(out_file.read_text(), "")
                 self.assertEqual(err_file.read_text(), "")
+
+    def test_create_item_and_list_folders_need_the_dev_container(self):
+        self.marker.unlink()
+        message = "bw runs only inside the dev container (distrobox enter dev)"
+        with (
+            patch.dict(os.environ, self.environment, clear=True),
+            patch.object(vault_item, "CONTAINER_MARKER", self.marker),
+        ):
+            with self.assertRaises(vault_item.VaultItemError) as raised:
+                vault_item.create_item({"name": "x"})
+            self.assertEqual(str(raised.exception), message)
+            with self.assertRaises(vault_item.VaultItemError) as raised:
+                vault_item.list_folders("Infra")
+            self.assertEqual(str(raised.exception), message)
+        self.assertEqual(self.creates(), [])
