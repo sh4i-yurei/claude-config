@@ -12,12 +12,23 @@ is forbidden.** The path is `ProxyJump` through `control` at its public address 
 `10.128.0.0/20` exists on the laptop because `control` advertises it as a Tailscale subnet
 router; that route working does not make it permitted, and it is not the path.
 
-**Confirm Mark is at the desk before anything that prompts on it.** Some commands stop and
-wait for him to approve something on his desktop. Bitwarden's SSH agent asks before each use
-of the key, Tailscale check mode prints a link to approve, and so every hop through the jump
-server and a session's first SSH to `hub`, `vaultserv`, `control` or `engineserv` waits on him.
-If he isn't there, the command hangs and then times out, and the failure looks like the server
-or the network is down. So before such a command:
+**Confirm Mark is at the desk before anything that prompts on it.** Two things can stop a
+command and wait for him to approve something on his desktop, and they behave differently.
+
+Bitwarden's SSH agent holds the key and asks him before each use of it, unless he has set it to
+remember. Every hop through the jump server uses the key: `ssh bastion`, `ssh web`, `ssh mail`
+and any Ansible run that goes through the jump. Those always need the desk check first.
+
+Tailscale SSH to `hub`, `vaultserv`, `control` or `engineserv` uses no key. Its check mode asks
+him to open a link, and the approval then lasts the rule's check period. The tailnet policy sets
+none, so Tailscale's default of 12 hours applies, and a reboot of the target can end it early, as
+`control`'s did on 2026-11-12. So check before asking: run `timeout 20 ssh keepbreath0@<host> true`
+without `BatchMode`, which hides the link. If it returns, the approval is current and no desk
+check is needed. If it prints a `login.tailscale.com` link instead, the approval has run out and
+the desk check comes first.
+
+If he isn't there, a command that prompts hangs and then times out, and the failure looks like
+the server or the network is down. So before such a command:
 
 - a seat in OpenRig sends Operator (`main-lead@hq`) a queue row naming what will prompt and
   roughly when, and runs the command only after Operator confirms he is at the desk;
@@ -44,7 +55,7 @@ along. So the rule is right and the story I attached to it was invented. Read th
 blocked by fail2ban, then `fail2ban-client set sshd unbanip <address>`. On a droplet,
 DigitalOcean's web console is the path that depends on nothing else.
 
-**Tailscale SSH is in check mode**, so the first connection of a session to `hub`,
-`vaultserv` or `control` waits for a browser approval. Ansible hides SSH's output, so an
-unapproved check looks like a hang. Once he has confirmed he is at the desk, run
-`ssh keepbreath0@<host> true` first and approve the link it prints.
+**Tailscale SSH is in check mode**, so once an approval has run out, the next connection to
+`hub`, `vaultserv`, `control` or `engineserv` waits for a browser approval. Ansible hides SSH's
+output, so an unapproved check looks like a hang. Run the 20-second check above before an Ansible
+run. If it printed a link, have it approved once he has confirmed he is at the desk, then run.
