@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
 import tempfile
 import unittest
@@ -309,3 +310,16 @@ class VaultItemCreateTests(unittest.TestCase):
             self.run_command("x", "--folder", "Missing", "--folder", "Infra"),
             (0, 'created "x" (login, folder Infra)\n', ""),
         )
+
+    def test_help_via_entry(self):
+        output = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["vault-item-create", "--help"]),
+            redirect_stdout(output),
+        ):
+            with self.assertRaises(SystemExit) as outcome:
+                runpy.run_path(
+                    str(ROOT / "tools/vault_item_create.py"), run_name="__main__"
+                )
+        self.assertEqual(outcome.exception.code, 0)
+        self.assertIn("usage: vault-item-create", output.getvalue())
