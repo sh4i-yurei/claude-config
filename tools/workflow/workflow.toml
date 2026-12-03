@@ -30,3 +30,4 @@ secret_patterns = ['gh[pousr]_[A-Za-z0-9]{36,}', 'github_pat_[A-Za-z0-9_]{22,}',
 "sh4i-yurei/keepbreathing-infra" = "Platform"
 "sh4i-yurei/platform-tickets" = "Platform"
 "sh4i-yurei/workflow-engine" = "Workflow engine"
+"sh4i-yurei/workflow-engine-backend" = "Workflow engine"
