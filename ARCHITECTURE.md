@@ -5,12 +5,13 @@ doesn't fit this, change this file first, on purpose, in the same commit.
 
 ## The shape
 
-This repository is Claude Code's live configuration. `~/.claude/hooks`, `~/.claude/rules` and
-`~/.claude/skills` are symbolic links into it, so whatever is on `main` in this checkout is what
-every running Claude session loads, the moment it lands. That is why work happens in a worktree
-under `~/Documents/worktrees/` and reaches `main` as one commit, never by switching branches
-here. `~/.claude/settings.json` is outside the repository and wires the hooks to events. Codex
-also runs one of these hooks, `git-guard.py`, from its own `hooks.json`.
+This repository is Claude Code's live configuration. `~/.claude/hooks`, `~/.claude/rules`,
+`~/.claude/skills` and `~/.claude/roles` are symbolic links into it, so whatever is on `main`
+in this checkout is what every running Claude session loads, the moment it lands. That is why
+work happens in a worktree under `~/Documents/worktrees/` and reaches `main` as one commit,
+never by switching branches here. Setup merges the tracked `user-settings.json` into
+`~/.claude/settings.json`, which stays outside the repository and wires the hooks to events.
+Codex also runs one of these hooks, `git-guard.py`, from its own `hooks.json`.
 
 ## The pieces
 
@@ -28,6 +29,7 @@ also runs one of these hooks, `git-guard.py`, from its own `hooks.json`.
 | `hooks/claude-autoformat.sh` | Format a file after it's written, by extension | PostToolUse event | Leaves the file unchanged on error | Format a file type it doesn't know |
 | `rules/` | Instructions loaded into every session | Markdown, loaded whole | — | Hold anything that only some sessions need; that belongs in a skill |
 | `roles/` | One folder per worker role, holding the `settings.json` its workers run under | Passed by the job runner as flag settings from `~/.claude/roles/<role>/settings.json` | — | Be copied into a job's folder; be loaded as project or local settings |
+| `setup.sh`, `tools/setup.py`, `user-settings.json` | Link skills, hooks, rules and roles; own only attribution and tracked hook registrations in user settings | `bash setup.sh [--home FOLDER]` or `python3 tools/setup.py [--home FOLDER]` | Refuses a symlinked, unreadable or invalid settings file before changes with exit 1 | Touch settings or hooks it does not own; write outside `<home>/.claude` apart from creating a missing home folder and its missing parents |
 | `skills/` | One folder per skill: `SKILL.md` and its scripts | Loaded when the skill applies | Per skill | Duplicate a rule from `rules/` |
 | `tools/` | Standalone scripts that aren't skills | Run by hand | — | Be wired to a hook |
 | `tools/vault_item.py` | Own the container check, vault session, exact-name item and folder searches, and the sync, create and edit calls for vault readers and writers | `find_items(name)` and `list_folders(name)` return exact-name matches; `read_item(name)` returns the sole matching item; `sync()` refreshes the local copy; `create_item(item)` and `edit_item(item_id, item)` send base64 JSON on standard input and return `bw`'s exit status; `edit_item` raises `StaleItemError` for an out-of-date local copy; `VaultItemError` names why it can't; `CONTAINER_MARKER`; imported by bare name by `tools/vault_item_create.py`, `tools/vault_run.py`, `tools/secret_store.py`, `tools/vault_env.py`, `tools/git_credential_bw.py` and `skills/research/scripts/gw.py` | Raises `VaultItemError` outside the container, when `bw` fails or answers with something unreadable, when `read_item` finds no item or several items, when `bw sync` fails, and when `bw create` or `bw edit` can't run; raises `StaleItemError` when `bw edit` refuses an out-of-date local copy | Print anything, relay `bw`'s output or errors, pass an item in a process's arguments, run as a program, or pick one of several items with the same name |

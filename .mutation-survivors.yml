@@ -1,4 +1,26 @@
 # Equivalent mutants confirmed by scoped local mutmut runs.
+- mutant: tools.setup.x_main__mutmut_7
+  reason: argparse already gives an option with no default the value None, so dropping default=None changes nothing.
+- mutant: tools.setup.x_main__mutmut_44
+  reason: user-settings.json holds only ASCII, and every locale encoding reads ASCII the same, so reading it in the locale's encoding gives the same data.
+- mutant: tools.setup.x_main__mutmut_49
+  reason: UTF-8 and utf-8 are aliases for the same Python codec; reading and writing agree.
+- mutant: tools.setup.x_read_settings__mutmut_8
+  reason: UTF-8 and utf-8 are aliases for the same Python codec; reading and writing agree.
+- mutant: tools.setup.x_write_settings__mutmut_26
+  reason: UTF-8 and utf-8 are aliases for the same Python codec; reading and writing agree.
+- mutant: tools.setup.x_merged_settings__mutmut_8
+  reason: The tracked data is parsed fresh for each run and never read after the merge, so a shallow copy that shares its nested objects changes no output.
+- mutant: tools.setup.x_merged_settings__mutmut_71
+  reason: The tracked data is parsed fresh for each run and never read after the merge, so a shallow copy that shares its nested objects changes no output.
+- mutant: tools.setup.x_merged_settings__mutmut_52
+  reason: None and False are both false at the only check of is_owned, so the entry is kept the same way.
+- mutant: tools.setup.x_read_settings__mutmut_15
+  reason: An empty string is not a dict either, so the same refusal is printed.
+- mutant: tools.setup.x_write_settings__mutmut_18
+  reason: None is false like False, so NamedTemporaryFile still keeps the file for the rename.
+- mutant: tools.setup.x_write_settings__mutmut_32
+  reason: None is false like False, so json.dumps still writes non-ASCII characters as they are.
 - mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_3
   reason: firecrawl_page_cacheable reads only the attempt's status, and remote_json sets that status from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
 - mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_4

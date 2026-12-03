@@ -1,0 +1,111 @@
+{
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/writing-style-gate.py",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/handoff-check.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "WebFetch|.*firecrawl_scrape|.*firecrawl_search|.*firecrawl_developer_search|.*firecrawl_gov_search|.*firecrawl_research_search_papers|.*firecrawl_agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/research-gate.py"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/git-guard.py --agent claude"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash ~/.claude/hooks/claude-autoformat.sh"
+          },
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/vale-post-lint.py",
+            "timeout": 60
+          }
+        ]
+      },
+      {
+        "matcher": "WebFetch|WebSearch|.*firecrawl_scrape|.*firecrawl_search|.*firecrawl_developer_search",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/research-log.py"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/buildlog-stop.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/vault-session-start.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/herdr-session-name.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/vault-precompact.py",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
