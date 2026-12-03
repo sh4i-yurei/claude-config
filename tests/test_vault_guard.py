@@ -917,6 +917,14 @@ class VaultGuardInProcessTests(VaultGuardTests):
                 root, ("git -C repo worktree remove --force ../gone",), None
             )
 
+    def test_forced_remove_of_a_dirty_main_worktree_is_left_to_git(self):
+        GUARD.GIT_CACHE.clear()
+        with tempfile.TemporaryDirectory() as root:
+            self.worktree_layout(root, untracked=("repo",))
+            self.assert_worktree_decisions(
+                root, ("git -C repo worktree remove --force repo",), None
+            )
+
     def test_global_options_select_the_judged_repository(self):
         protected = (
             "Pushing to main or an unknown branch is refused in this repository."
@@ -1936,6 +1944,8 @@ class VaultGuardInProcessTests(VaultGuardTests):
                                 )
                             elif label == "queue tags":
                                 expected = "Every queue task carries a project: tag and an item: tag, so it can be found by project and item (OpenRig team decision 16)."
+                            elif label == "send verify":
+                                expected = "rig send needs --verify, which checks that the message left the seat's input box and presses one checked Enter if it didn't: rig send --verify <address> \"<one line>\" (OpenRig team decision 13)."
                             elif label.startswith("unknown rig option "):
                                 word = label.removeprefix("unknown rig option ")
                                 expected = f"The guard can't judge this rig command: it doesn't know the option {word}."

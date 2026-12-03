@@ -173,10 +173,10 @@
   reason: The owner split runs after the one-slash check, so splitting from the right returns the same owner.
 - mutant: tools.workflow.issue.x_upstream_data__mutmut_65
   reason: The owner split runs after the one-slash check, so maxsplit of two returns the same owner.
-- mutant: hooks.git-guard.x_rig_queue_problem__mutmut_14
+- mutant: hooks.git-guard.x_rig_queue_problem__mutmut_25
   reason: >-
-    With no --tags option the starting tags value is never a project: or item: tag, so an
-    empty and a placeholder starting value give the same refusal.
+    The default in seen.get("--tags", "") is read only when --tags is absent.
+    XXXX is neither a project: nor an item: tag, so the refusal is the same.
 - mutant: hooks.git-guard.x_commit_options__mutmut_2
   reason: >-
     remaining is above 2 in every run a test can arrange: main and every in-process caller set DEADLINE five seconds ahead, and the in-process alarm stops a command after one second, so min(2, remaining) is 2 whichever branch or sign the mutant takes.

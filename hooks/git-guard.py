@@ -138,6 +138,41 @@ RIG_QUEUE_TAG_REASON = (
     "Every queue task carries a project: tag and an item: tag, so it can be "
     "found by project and item (OpenRig team decision 16)."
 )
+# OpenRig rig 0.7.19 uses commander 13.1.0. True means the exact option takes a value.
+RIG_SEND_OPTIONS = {
+    **dict.fromkeys(
+        (
+            "--to",
+            "--pod",
+            "--rig",
+            "--wait-for-idle",
+            "--reason",
+            "--host",
+            "--from",
+            "--context",
+        ),
+        True,
+    ),
+    **dict.fromkeys(
+        (
+            "--verify",
+            "--force",
+            "--raw",
+            "--dangerously-interact",
+            "--type-without-checking",
+            "--urgent",
+            "--json",
+            "-h",
+            "--help",
+        ),
+        False,
+    ),
+}
+RIG_SEND_VERIFY_REASON = (
+    "rig send needs --verify, which checks that the message left the seat's input "
+    "box and presses one checked Enter if it didn't: rig send --verify <address> "
+    '"<one line>" (OpenRig team decision 13).'
+)
 GH_FLAG_TABLES = {
     "auth-status": {
         "-a": False,
@@ -1236,12 +1271,14 @@ def rtk_executable_commands(subcommand, args):
     return commands, scripts, None
 
 
-def rig_queue_problem(args):
-    if len(args) < 2 or args[0] != "queue" or args[1] not in RIG_QUEUE_OPTIONS:
-        return None
-    options = RIG_QUEUE_OPTIONS[args[1]]
-    tags_value = ""
-    index = 2
+def rig_options(args, options):
+    """Read rig's options as commander 13.1.0 does.
+
+    Return the options seen, each with its last value (True for a flag), the
+    reason the guard can't judge the words or None, and whether help was seen.
+    """
+    seen = {}
+    index = 0
     while index < len(args):
         word = args[index]
         if word == "--":
@@ -1251,20 +1288,41 @@ def rig_queue_problem(args):
             continue
         option, equals, attached = word.partition("=")
         if option not in options or (equals and not options[option]):
-            return f"The guard can't judge this rig command: it doesn't know the option {word}."
+            return (
+                seen,
+                f"The guard can't judge this rig command: it doesn't know the option {word}.",
+                False,
+            )
         if options[option]:
             if equals:
                 value = attached
             else:
                 if index + 1 >= len(args):
-                    return f"The guard can't judge this rig command: the option {word} has no value."
+                    return (
+                        seen,
+                        f"The guard can't judge this rig command: the option {word} has no value.",
+                        False,
+                    )
                 index += 1
                 value = args[index]
-            if option == "--tags":
-                tags_value = value
+            seen[option] = value
         elif option in ("-h", "--help"):
-            return None
+            return seen, None, True
+        else:
+            seen[option] = True
         index += 1
+    return seen, None, False
+
+
+def rig_queue_problem(args):
+    if len(args) < 2 or args[0] != "queue" or args[1] not in RIG_QUEUE_OPTIONS:
+        return None
+    seen, reason, help_seen = rig_options(args[2:], RIG_QUEUE_OPTIONS[args[1]])
+    if help_seen:
+        return None
+    if reason:
+        return reason
+    tags_value = seen.get("--tags", "")
     tags = [tag.strip() for tag in tags_value.split(",") if tag.strip()]
     if not any(
         tag.startswith("project:") and len(tag) > len("project:") for tag in tags
@@ -1272,6 +1330,19 @@ def rig_queue_problem(args):
         return RIG_QUEUE_TAG_REASON
     if not any(tag.startswith("item:") and len(tag) > len("item:") for tag in tags):
         return RIG_QUEUE_TAG_REASON
+    return None
+
+
+def rig_send_problem(args):
+    if not args or args[0] != "send":
+        return None
+    seen, reason, help_seen = rig_options(args[1:], RIG_SEND_OPTIONS)
+    if help_seen:
+        return None
+    if reason:
+        return reason
+    if not seen.get("--verify"):
+        return RIG_SEND_VERIFY_REASON
     return None
 
 
@@ -1343,7 +1414,7 @@ def command(node, cwd, agent, source, pipeline_input=(), candidate_args=None):
     if name == GH:
         return cwd, gh_problem(args[1:], agent)
     if name == "rig":
-        return cwd, rig_queue_problem(args[1:])
+        return cwd, rig_queue_problem(args[1:]) or rig_send_problem(args[1:])
     return cwd, None
 
 
