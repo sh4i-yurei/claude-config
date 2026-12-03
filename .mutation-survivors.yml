@@ -710,3 +710,7 @@
   reason: argparse falls back to the upper-cased option name FOLDER when the metavar is None, so the help text and every parse result are identical.
 - mutant: tools.vault_item_create.x__parser__mutmut_30
   reason: Dropping the metavar argument gives argparse's default, the upper-cased option name FOLDER, so the help text and every parse result are identical.
+- mutant: hooks.git-guard.x_rig_seat_problem__mutmut_12
+  reason: os.environ.get with a None default returns None for an unset variable, and None and the empty string are both falsy, so the guard takes the same no-session-name branch and gives the same reply.
+- mutant: hooks.git-guard.x_rig_seat_problem__mutmut_14
+  reason: os.environ.get without a default returns None for an unset variable, and None and the empty string are both falsy, so the guard takes the same no-session-name branch and gives the same reply.

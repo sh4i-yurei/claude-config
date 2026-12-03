@@ -325,6 +325,7 @@ cases += [
     ("allow", INFRA, "git --mystery-option log", "codex"),
     ("deny", INFRA, "git --mystery-option push origin feature/x", "codex"),
 ]
+cases = [(*case, None) for case in cases]
 issue_tool_reason_cases = []
 for item in json.loads(Path(__file__).with_name("git_guard_commands.json").read_text()):
     for agent in ("claude", "codex", "other"):
@@ -334,25 +335,32 @@ for item in json.loads(Path(__file__).with_name("git_guard_commands.json").read_
         command = item["command"].replace(
             "~/Documents/worktrees/claude-config-3.1", INFRA
         )
-        cases.append((item[agent], cwd, command, agent))
+        cases.append((item[agent], cwd, command, agent, item.get("seat")))
         if item.get("reason") and item[agent] == "deny":
-            issue_tool_reason_cases.append((cwd, command, agent, item["reason"]))
+            issue_tool_reason_cases.append(
+                (cwd, command, agent, item["reason"], item.get("seat"))
+            )
 
 
-@pytest.mark.parametrize(("want", "cwd", "cmd", "who"), cases)
-def test_guard_decision(want, cwd, cmd, who):
+@pytest.mark.parametrize(("want", "cwd", "cmd", "who", "seat"), cases)
+def test_guard_decision(want, cwd, cmd, who, seat):
     event = {
         "hook_event_name": "PreToolUse",
         "cwd": cwd,
         "tool_name": "Bash",
         "tool_input": {"command": cmd},
     }
+    env = os.environ.copy()
+    env.pop("OPENRIG_SESSION_NAME", None)
+    if seat is not None:
+        env["OPENRIG_SESSION_NAME"] = seat
     run = subprocess.run(
         [sys.executable, HOOK]
         + (["--agent", who] if who in ("claude", "other") else []),
         input=json.dumps(event),
         capture_output=True,
         text=True,
+        env=env,
     )
     assert run.returncode == 0 and not run.stderr, (cmd, run.returncode, run.stderr)
     out = run.stdout
@@ -364,13 +372,18 @@ def test_guard_decision(want, cwd, cmd, who):
     assert got == want, (cwd, cmd, who, run.stdout)
 
 
-for cwd, cmd, who, reason in issue_tool_reason_cases:
+for cwd, cmd, who, reason, seat in issue_tool_reason_cases:
     event = {"tool_name": "Bash", "cwd": cwd, "tool_input": {"command": cmd}}
+    env = os.environ.copy()
+    env.pop("OPENRIG_SESSION_NAME", None)
+    if seat is not None:
+        env["OPENRIG_SESSION_NAME"] = seat
     run = subprocess.run(
         [sys.executable, HOOK, "--agent", who],
         input=json.dumps(event),
         capture_output=True,
         text=True,
+        env=env,
     )
     assert run.stdout, (cmd, "expected an issue-tool refusal")
     decision = json.loads(run.stdout)["hookSpecificOutput"]
@@ -488,6 +501,14 @@ for cwd, cmd, who, reason in issue_tool_reason_cases:
         word = reason.removeprefix("sudo option without value ")
         assert decision["permissionDecisionReason"] == (
             f"The guard can't judge this sudo command: the option {word} has no value."
+        ), (cmd, decision)
+    elif reason == "seat permissions":
+        assert decision["permissionDecisionReason"] == (
+            f"Only openrig-team-owner@workflow-engine may run rig seat set-permissions; this session is {seat}."
+        ), (cmd, decision)
+    elif reason == "seat permissions no name":
+        assert decision["permissionDecisionReason"] == (
+            "Only openrig-team-owner@workflow-engine may run rig seat set-permissions; this session has no OPENRIG_SESSION_NAME."
         ), (cmd, decision)
     else:
         raise AssertionError((cmd, "unknown reason label", reason))

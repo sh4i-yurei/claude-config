@@ -173,6 +173,7 @@ RIG_SEND_VERIFY_REASON = (
     "box and presses one checked Enter if it didn't: rig send --verify <address> "
     '"<one line>" (OpenRig team decision 13).'
 )
+RIG_SEAT_PERMISSIONS_OWNER = "openrig-team-owner@workflow-engine"
 # codex-cli 0.158.0. True means the exact option takes a value.
 CODEX_OPTIONS = {
     **dict.fromkeys(
@@ -1428,6 +1429,23 @@ def rig_send_problem(args):
     return None
 
 
+def rig_seat_problem(args):
+    if len(args) < 2 or args[:2] != ["seat", "set-permissions"]:
+        return None
+    name = os.environ.get("OPENRIG_SESSION_NAME", "")
+    if name == RIG_SEAT_PERMISSIONS_OWNER:
+        return None
+    if name:
+        return (
+            f"Only {RIG_SEAT_PERMISSIONS_OWNER} may run rig seat set-permissions; "
+            f"this session is {name}."
+        )
+    return (
+        f"Only {RIG_SEAT_PERMISSIONS_OWNER} may run rig seat set-permissions; "
+        "this session has no OPENRIG_SESSION_NAME."
+    )
+
+
 def codex_problem(args):
     def command_word(words, options):
         index = 0
@@ -1546,7 +1564,12 @@ def command(node, cwd, agent, source, pipeline_input=(), candidate_args=None):
     if name == GH:
         return cwd, gh_problem(args[1:], agent)
     if name == "rig":
-        return cwd, rig_queue_problem(args[1:]) or rig_send_problem(args[1:])
+        return (
+            cwd,
+            rig_queue_problem(args[1:])
+            or rig_send_problem(args[1:])
+            or rig_seat_problem(args[1:]),
+        )
     if name == "codex":
         return cwd, codex_problem(args[1:])
     if name == "herdr" and len(args) >= 5 and args[1:3] == ["pane", "run"]:
