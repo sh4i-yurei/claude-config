@@ -1946,6 +1946,16 @@ class VaultGuardInProcessTests(VaultGuardTests):
                                 expected = "Every queue task carries a project: tag and an item: tag, so it can be found by project and item (OpenRig team decision 16)."
                             elif label == "send verify":
                                 expected = "rig send needs --verify, which checks that the message left the seat's input box and presses one checked Enter if it didn't: rig send --verify <address> \"<one line>\" (OpenRig team decision 13)."
+                            elif label == "codex reuse":
+                                expected = "Every Codex build and fix round runs in a fresh session: start a new codex exec instead of resuming or forking an old one (codex-build-loop, step 2)."
+                            elif label.startswith("unknown codex option "):
+                                word = label.removeprefix("unknown codex option ")
+                                expected = f"The guard can't judge this codex command: it doesn't know the option {word}."
+                            elif label.startswith("codex option without value "):
+                                word = label.removeprefix("codex option without value ")
+                                expected = f"The guard can't judge this codex command: the option {word} has no value."
+                            elif label == "force push":
+                                expected = "Force pushes are refused."
                             elif label.startswith("unknown rig option "):
                                 word = label.removeprefix("unknown rig option ")
                                 expected = f"The guard can't judge this rig command: it doesn't know the option {word}."

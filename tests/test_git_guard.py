@@ -404,6 +404,25 @@ for cwd, cmd, who, reason in issue_tool_reason_cases:
         assert decision["permissionDecisionReason"] == (
             "rig send needs --verify, which checks that the message left the seat's input box and presses one checked Enter if it didn't: rig send --verify <address> \"<one line>\" (OpenRig team decision 13)."
         ), (cmd, decision)
+    elif reason == "codex reuse":
+        assert decision["permissionDecisionReason"] == (
+            "Every Codex build and fix round runs in a fresh session: start a new codex exec instead of resuming or forking an old one (codex-build-loop, step 2)."
+        ), (cmd, decision)
+    elif reason.startswith("unknown codex option "):
+        word = reason.removeprefix("unknown codex option ")
+        assert decision["permissionDecisionReason"] == (
+            f"The guard can't judge this codex command: it doesn't know the option {word}."
+        ), (cmd, decision)
+    elif reason.startswith("codex option without value "):
+        word = reason.removeprefix("codex option without value ")
+        assert decision["permissionDecisionReason"] == (
+            f"The guard can't judge this codex command: the option {word} has no value."
+        ), (cmd, decision)
+    elif reason == "force push":
+        assert decision["permissionDecisionReason"] == "Force pushes are refused.", (
+            cmd,
+            decision,
+        )
     elif reason.startswith("unknown rig option "):
         word = reason.removeprefix("unknown rig option ")
         assert decision["permissionDecisionReason"] == (
