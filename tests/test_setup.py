@@ -452,8 +452,6 @@ def subprocess_env(tmp_path, home):
         "HOME": str(home),
         "PYTHONUSERBASE": os.environ["PYTHONUSERBASE"],
     }
-    if "MUTANT_UNDER_TEST" in os.environ:
-        env["MUTANT_UNDER_TEST"] = os.environ["MUTANT_UNDER_TEST"]
     return env
 
 
