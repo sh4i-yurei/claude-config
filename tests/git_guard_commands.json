@@ -489,6 +489,8 @@
   {"name":"codex herdr allow 8","cwd":"feature","claude":"allow","codex":"allow","command":"herdr pane run p1 'echo hi'"},
   {"name":"codex herdr allow 9","cwd":"feature","claude":"allow","codex":"allow","command":"herdr pane run p1 git status"},
   {"name":"codex herdr allow 10","cwd":"feature","claude":"allow","codex":"allow","command":"herdr pane run --help"},
+  {"name":"herdr pane run help 1","cwd":"feature","claude":"allow","codex":"allow","command":"herdr pane run --help 'git push --force origin main'"},
+  {"name":"herdr pane run help 2","cwd":"feature","claude":"allow","codex":"allow","command":"herdr pane run -h git push --force origin main"},
   {"name":"codex herdr allow 11","cwd":"feature","claude":"allow","codex":"allow","command":"herdr pane run p1"},
   {"name":"codex herdr allow 12","cwd":"feature","claude":"allow","codex":"allow","command":"herdr pane list"},
   {"name":"codex herdr allow 13","cwd":"feature","claude":"allow","codex":"allow","command":"herdr pane send-text p1 'codex exec resume --last'"},
