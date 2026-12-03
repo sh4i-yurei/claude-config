@@ -173,6 +173,88 @@ RIG_SEND_VERIFY_REASON = (
     "box and presses one checked Enter if it didn't: rig send --verify <address> "
     '"<one line>" (OpenRig team decision 13).'
 )
+# codex-cli 0.158.0. True means the exact option takes a value.
+CODEX_OPTIONS = {
+    **dict.fromkeys(
+        (
+            "-c",
+            "--config",
+            "--enable",
+            "--disable",
+            "--remote",
+            "--remote-auth-token-env",
+            "-i",
+            "--image",
+            "-m",
+            "--model",
+            "--local-provider",
+            "-p",
+            "--profile",
+            "-s",
+            "--sandbox",
+            "-C",
+            "--cd",
+            "--add-dir",
+            "-a",
+            "--ask-for-approval",
+        ),
+        True,
+    ),
+    **dict.fromkeys(
+        (
+            "--strict-config",
+            "--oss",
+            "--approve-for-me",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--dangerously-bypass-hook-trust",
+            "--worktree",
+            "--search",
+            "--no-alt-screen",
+            "--no-daemon",
+        ),
+        False,
+    ),
+}
+CODEX_EXEC_OPTIONS = {
+    **{
+        key: value
+        for key, value in CODEX_OPTIONS.items()
+        if key
+        not in (
+            "--remote",
+            "--remote-auth-token-env",
+            "-a",
+            "--ask-for-approval",
+            "--search",
+            "--no-alt-screen",
+            "--no-daemon",
+        )
+    },
+    **dict.fromkeys(
+        (
+            "--thread-source",
+            "--output-schema",
+            "--color",
+            "-o",
+            "--output-last-message",
+        ),
+        True,
+    ),
+    **dict.fromkeys(
+        (
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--json",
+        ),
+        False,
+    ),
+}
+CODEX_REUSE_REASON = (
+    "Every Codex build and fix round runs in a fresh session: start a new "
+    "codex exec instead of resuming or forking an old one (codex-build-loop, step 2)."
+)
 GH_FLAG_TABLES = {
     "auth-status": {
         "-a": False,
@@ -1346,6 +1428,56 @@ def rig_send_problem(args):
     return None
 
 
+def codex_problem(args):
+    def command_word(words, options):
+        index = 0
+        while index < len(words):
+            word = words[index]
+            if word == "--":
+                return None, [], None
+            if word == "-" or not word.startswith("-"):
+                return word, words[index + 1 :], None
+            if word in ("-h", "--help", "-V", "--version"):
+                return None, [], None
+            option, equals, _ = word.partition("=")
+            if option not in options or (equals and not options[option]):
+                return (
+                    None,
+                    [],
+                    (
+                        f"The guard can't judge this codex command: it doesn't know the option {word}."
+                    ),
+                )
+            if options[option] and not equals:
+                index += 1
+                if index == len(words):
+                    return (
+                        None,
+                        [],
+                        (
+                            f"The guard can't judge this codex command: the option {word} has no value."
+                        ),
+                    )
+            index += 1
+        return None, [], None
+
+    name, rest, problem = command_word(args, CODEX_OPTIONS)
+    if problem:
+        return problem
+    if name in ("exec", "e"):
+        name, rest, problem = command_word(rest, CODEX_EXEC_OPTIONS)
+        if problem:
+            return problem
+    if name in ("resume", "fork"):
+        for word in rest:
+            if word == "--":
+                break
+            if word in ("-h", "--help"):
+                return None
+        return CODEX_REUSE_REASON
+    return None
+
+
 def command(node, cwd, agent, source, pipeline_input=(), candidate_args=None):
     words = [part for part in node.parts if part.kind == "word"]
     raw_args = (
@@ -1415,6 +1547,12 @@ def command(node, cwd, agent, source, pipeline_input=(), candidate_args=None):
         return cwd, gh_problem(args[1:], agent)
     if name == "rig":
         return cwd, rig_queue_problem(args[1:]) or rig_send_problem(args[1:])
+    if name == "codex":
+        return cwd, codex_problem(args[1:])
+    if name == "herdr" and len(args) >= 5 and args[1:3] == ["pane", "run"]:
+        if args[3] in ("-h", "--help"):
+            return cwd, None
+        return cwd, script_problem(" ".join(args[4:]), cwd, agent)
     return cwd, None
 
 
