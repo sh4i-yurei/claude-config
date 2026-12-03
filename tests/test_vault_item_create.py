@@ -300,10 +300,9 @@ class VaultItemCreateTests(unittest.TestCase):
             patch.dict(os.environ, self.environment, clear=True),
             patch.object(vault_item, "CONTAINER_MARKER", self.marker),
         ):
-            with self.assertRaisesRegex(
-                vault_item.VaultItemError, "bw create could not run"
-            ):
+            with self.assertRaises(vault_item.VaultItemError) as raised:
                 vault_item.create_item({"name": "x"})
+        self.assertEqual(str(raised.exception), "bw create could not run")
 
     def test_repeated_folder_uses_last(self):
         self.assertEqual(
@@ -323,3 +322,44 @@ class VaultItemCreateTests(unittest.TestCase):
                 )
         self.assertEqual(outcome.exception.code, 0)
         self.assertIn("usage: vault-item-create", output.getvalue())
+
+    def test_usage_and_help_text(self):
+        usage = "usage: vault-item-create [-h] [--type {login,note}] [--folder FOLDER] NAME\n"
+        code, out, err = self.run_command("--help")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.startswith(usage))
+        code, out, err = self.run_command()
+        self.assertEqual((code, out), (2, ""))
+        self.assertTrue(err.startswith(usage))
+        self.assertTrue(
+            err.endswith(
+                "vault-item-create: error: the following arguments are required: NAME\n"
+            )
+        )
+
+    def test_blank_name_message(self):
+        code, out, err = self.run_command(" ")
+        self.assertEqual((code, out), (2, ""))
+        self.assertTrue(
+            err.endswith("vault-item-create: error: NAME must not be blank\n")
+        )
+
+    def test_bw_output_never_reaches_the_terminal(self):
+        for mode in ("", "create-fails"):
+            with self.subTest(mode=mode):
+                self.server.write_text("[]")
+                self.environment["FAKE_BW_MODE"] = mode
+                out_file, err_file = self.root / "fd1", self.root / "fd2"
+                saved = os.dup(1), os.dup(2)
+                try:
+                    with out_file.open("w+") as out, err_file.open("w+") as err:
+                        os.dup2(out.fileno(), 1)
+                        os.dup2(err.fileno(), 2)
+                        self.run_command("x")
+                finally:
+                    os.dup2(saved[0], 1)
+                    os.dup2(saved[1], 2)
+                    os.close(saved[0])
+                    os.close(saved[1])
+                self.assertEqual(out_file.read_text(), "")
+                self.assertEqual(err_file.read_text(), "")
