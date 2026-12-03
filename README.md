@@ -7,9 +7,9 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
 
 - `skills/`: one folder per skill, each with a `SKILL.md` and any scripts it runs. The
   research tools are in `skills/research/scripts/`.
-- `hooks/`: the hook scripts. `~/.claude/settings.json` wires them to events by their
-  `~/.claude/hooks/...` paths. `herdr-session-name.py` names an interactive session after its
-  workspace.
+- `hooks/`: the hook scripts. `user-settings.json` registers them, and setup writes those
+  registrations into `~/.claude/settings.json`. `herdr-session-name.py` names an interactive
+  session after its workspace.
 - `rules/`: instructions loaded into every session, such as the writing style.
 - `roles/`: one folder per worker role, each with a `settings.json` that the job runner hands
   to that role's workers as flag settings from `~/.claude/roles/<role>/settings.json`. A role's
@@ -39,19 +39,16 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
 
 ## Setting up a machine
 
-Clone the repository, then point `~/.claude` at it. An existing folder is kept as a dated
-backup rather than overwritten.
-
 ```bash
 git clone https://github.com/sh4i-yurei/claude-config.git ~/Documents/claude-config
-for d in skills hooks rules roles; do
-  [ -e ~/.claude/$d ] && mv ~/.claude/$d ~/.claude/$d.bak-$(date +%Y%m%d)
-  ln -s ~/Documents/claude-config/$d ~/.claude/$d
-done
+bash ~/Documents/claude-config/setup.sh
 ```
 
-`~/.claude/settings.json` is not in this repository. Because it refers to the hooks through
-`~/.claude/hooks`, it needs no change when this repository moves.
+Setup links `skills/`, `hooks/`, `rules/` and `roles/` into `~/.claude`. It keeps anything
+in the way as a timestamped backup and leaves a correct link alone. It merges
+`user-settings.json` into `~/.claude/settings.json`, owning only the attribution setting
+and registrations of the hooks in `hooks/`. Every other setting and hook in that file stays.
+Running setup again changes nothing.
 
 ## Skill telemetry
 
@@ -194,20 +191,11 @@ The second way turns the guard off for a short time. Remove the
 `~/.claude/settings.json`, and the `git-guard.py` entry in `~/.codex/hooks.json` if Codex
 is affected. Put both back as soon as the guard is fixed, because while they are out
 nothing checks the agents' Git, GitHub and secret commands.
+Running setup again puts Claude's git-guard entry back.
 
 ## Handoff check registration
 
-To check build handoffs before Claude writes or edits them, add this entry to the
-`PreToolUse` hooks in `~/.claude/settings.json` after `handoff-check.py` is on `main`:
-
-```json
-{
-  "matcher": "Write|Edit",
-  "hooks": [
-    {"type": "command", "command": "python3 ~/.claude/hooks/handoff-check.py"}
-  ]
-}
-```
+Setup registers `handoff-check.py` from `user-settings.json`.
 
 The hook checks only files under `05_Agents/handoffs/` with
 `template: handoff-codex-build` in their frontmatter. It checks a Write to a path that
@@ -377,16 +365,7 @@ standard error.
 
 ## Session naming registration
 
-To name interactive Claude sessions after their herdr workspaces, add this entry to the
-`SessionStart` hooks in `~/.claude/settings.json` after `herdr-session-name.py` is on `main`:
-
-```json
-{
-  "hooks": [
-    {"type": "command", "command": "python3 ~/.claude/hooks/herdr-session-name.py", "timeout": 10}
-  ]
-}
-```
+Setup registers `herdr-session-name.py` from `user-settings.json`.
 
 The hook prints `This session's herdr name is <name>.` into the session's context when
 herdr names it. It prints nothing when the session cannot be named.

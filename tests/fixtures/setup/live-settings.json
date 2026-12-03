@@ -1,0 +1,38 @@
+{
+  "env": {"EXAMPLE_FLAG": "1"},
+  "attribution": {"commit": "", "pr": "", "sessionUrl": false},
+  "permissions": {"allow": ["Bash(ls:*)"], "deny": []},
+  "hooks": {
+    "PostToolUse": [
+      {"matcher": "Write|Edit", "hooks": [
+        {"type": "command", "command": "bash {home}/.claude/hooks/claude-autoformat.sh"},
+        {"type": "command", "command": "python3 {home}/.claude/hooks/vale-post-lint.py", "timeout": 60}
+      ]},
+      {"matcher": "WebFetch|WebSearch|.*firecrawl_scrape|.*firecrawl_search|.*firecrawl_developer_search", "hooks": [
+        {"type": "command", "command": "python3 {home}/.claude/hooks/research-log.py"}
+      ]}
+    ],
+    "Stop": [{"hooks": [{"type": "command", "command": "python3 {home}/.claude/hooks/buildlog-stop.py", "timeout": 10}]}],
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "python3 {home}/.claude/hooks/vault-session-start.py", "timeout": 10}]},
+      {"matcher": "^(startup|resume|clear|compact|fork)$", "hooks": [
+        {"type": "command", "command": "bash '{home}/.claude/hooks/herdr-agent-state.sh' session", "timeout": 10}
+      ]},
+      {"hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/herdr-session-name.py", "timeout": 10}]}
+    ],
+    "PreCompact": [{"hooks": [{"type": "command", "command": "python3 {home}/.claude/hooks/vault-precompact.py", "timeout": 20}]}],
+    "PreToolUse": [
+      {"matcher": "Write|Edit", "hooks": [
+        {"type": "command", "command": "python3 {home}/.claude/hooks/writing-style-gate.py", "timeout": 10},
+        {"type": "command", "command": "python3 {home}/.claude/hooks/handoff-check.py", "timeout": 10}
+      ]},
+      {"matcher": "WebFetch|.*firecrawl_scrape|.*firecrawl_search|.*firecrawl_developer_search|.*firecrawl_gov_search|.*firecrawl_research_search_papers|.*firecrawl_agent", "hooks": [
+        {"type": "command", "command": "python3 {home}/.claude/hooks/research-gate.py"}
+      ]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 {home}/.claude/hooks/git-guard.py --agent claude"}]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "rtk hook claude"}]}
+    ]
+  },
+  "statusLine": {"type": "command", "command": "bash ~/.claude/statusline.sh"},
+  "theme": "café"
+}
