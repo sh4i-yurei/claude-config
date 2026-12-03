@@ -174,6 +174,7 @@ RIG_SEND_VERIFY_REASON = (
     '"<one line>" (OpenRig team decision 13).'
 )
 RIG_SEAT_PERMISSIONS_OWNER = "openrig-team-owner@workflow-engine"
+RIG_SEAT_PERMISSIONS_VERBS = ("set-permissions", "set-permissions-to")
 # codex-cli 0.158.0. True means the exact option takes a value.
 CODEX_OPTIONS = {
     **dict.fromkeys(
@@ -1430,18 +1431,18 @@ def rig_send_problem(args):
 
 
 def rig_seat_problem(args):
-    if len(args) < 2 or args[:2] != ["seat", "set-permissions"]:
+    if len(args) < 2 or args[0] != "seat" or args[1] not in RIG_SEAT_PERMISSIONS_VERBS:
         return None
     name = os.environ.get("OPENRIG_SESSION_NAME", "")
     if name == RIG_SEAT_PERMISSIONS_OWNER:
         return None
     if name:
         return (
-            f"Only {RIG_SEAT_PERMISSIONS_OWNER} may run rig seat set-permissions; "
+            f"Only {RIG_SEAT_PERMISSIONS_OWNER} may run rig seat {args[1]}; "
             f"this session is {name}."
         )
     return (
-        f"Only {RIG_SEAT_PERMISSIONS_OWNER} may run rig seat set-permissions; "
+        f"Only {RIG_SEAT_PERMISSIONS_OWNER} may run rig seat {args[1]}; "
         "this session has no OPENRIG_SESSION_NAME."
     )
 

@@ -510,6 +510,14 @@ for cwd, cmd, who, reason, seat in issue_tool_reason_cases:
         assert decision["permissionDecisionReason"] == (
             "Only openrig-team-owner@workflow-engine may run rig seat set-permissions; this session has no OPENRIG_SESSION_NAME."
         ), (cmd, decision)
+    elif reason == "seat permissions to":
+        assert decision["permissionDecisionReason"] == (
+            f"Only openrig-team-owner@workflow-engine may run rig seat set-permissions-to; this session is {seat}."
+        ), (cmd, decision)
+    elif reason == "seat permissions to no name":
+        assert decision["permissionDecisionReason"] == (
+            "Only openrig-team-owner@workflow-engine may run rig seat set-permissions-to; this session has no OPENRIG_SESSION_NAME."
+        ), (cmd, decision)
     else:
         raise AssertionError((cmd, "unknown reason label", reason))
 # Failures in the hook must be valid deny decisions, including an import failure.

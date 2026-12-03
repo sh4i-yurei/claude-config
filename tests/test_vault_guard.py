@@ -1960,6 +1960,10 @@ class VaultGuardInProcessTests(VaultGuardTests):
                                 expected = f"Only openrig-team-owner@workflow-engine may run rig seat set-permissions; this session is {case['seat']}."
                             elif label == "seat permissions no name":
                                 expected = "Only openrig-team-owner@workflow-engine may run rig seat set-permissions; this session has no OPENRIG_SESSION_NAME."
+                            elif label == "seat permissions to":
+                                expected = f"Only openrig-team-owner@workflow-engine may run rig seat set-permissions-to; this session is {case['seat']}."
+                            elif label == "seat permissions to no name":
+                                expected = "Only openrig-team-owner@workflow-engine may run rig seat set-permissions-to; this session has no OPENRIG_SESSION_NAME."
                             elif label.startswith("unknown codex option "):
                                 word = label.removeprefix("unknown codex option ")
                                 expected = f"The guard can't judge this codex command: it doesn't know the option {word}."
