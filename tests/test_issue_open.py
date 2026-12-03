@@ -685,6 +685,7 @@ class IssueOpen(unittest.TestCase):
                     "sh4i-yurei/keepbreathing-infra": 3,
                     "sh4i-yurei/platform-tickets": 3,
                     "sh4i-yurei/workflow-engine": 4,
+                    "sh4i-yurei/workflow-engine-backend": 4,
                 }.items()
             },
         )
@@ -947,6 +948,21 @@ class IssueOpen(unittest.TestCase):
     def test_dry_run_uses_workflow_engine_board(self):
         data = (
             'repo = "sh4i-yurei/workflow-engine"\n'
+            'kind = "feature"\n'
+            'title = "A feature"\n'
+            "\n[body]\n"
+            'done = "It works"\n'
+        )
+        result = self.run_open(data, "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "Would call: project item-add 4 --owner sh4i-yurei --url NEW_ISSUE_URL\n",
+            result.stdout,
+        )
+
+    def test_dry_run_uses_workflow_engine_board_for_the_backend(self):
+        data = (
+            'repo = "sh4i-yurei/workflow-engine-backend"\n'
             'kind = "feature"\n'
             'title = "A feature"\n'
             "\n[body]\n"
