@@ -10,6 +10,8 @@
       "Agent",
       "AskUserQuestion",
       "Edit",
+      "Write",
+      "NotebookEdit",
       "Read(//run/user/1000/**)",
       "Read(~/.config/Bitwarden CLI/**)",
       "Read(~/.config/Bitwarden*/**)",
