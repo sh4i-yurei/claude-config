@@ -16,8 +16,8 @@ router; that route working does not make it permitted, and it is not the path.
 wait for him to approve something on his desktop. Bitwarden's SSH agent asks before each use
 of the key, Tailscale check mode prints a link to approve, and so every hop through the jump
 server and a session's first SSH to `hub`, `vaultserv`, `control` or `engineserv` waits on him.
-If he isn't there, the command hangs and then times out, and each unanswered attempt counts
-toward `control`'s fail2ban limit. So before such a command:
+If he isn't there, the command hangs and then times out, and the failure looks like the server
+or the network is down. So before such a command:
 
 - a seat in OpenRig sends Operator (`main-lead@hq`) a queue row naming what will prompt and
   roughly when, and runs the command only after Operator confirms he is at the desk;
