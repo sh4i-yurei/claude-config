@@ -1,7 +1,9 @@
 """Public behavior of the machine setup command."""
 
 import copy
+from datetime import datetime, timedelta, timezone
 import json
+import locale
 import os
 from pathlib import Path
 import re
@@ -11,6 +13,8 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 
 import pytest
 
@@ -148,6 +152,60 @@ def test_existing_mode_is_kept(tmp_path, capsys, mode):
     live(home, mode)
     run(home, capsys)
     assert stat.S_IMODE(settings(home).stat().st_mode) == mode
+
+
+@pytest.fixture
+def auckland(monkeypatch):
+    monkeypatch.setenv("TZ", "Pacific/Auckland")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_backup_stamp_is_utc_under_another_zone(tmp_path, capsys, auckland):
+    home = tmp_path / "zone"
+    live(home)
+    lines = run(home, capsys)
+    found = re.search(r"\.bak-(\d{8}-\d{6})-\d{6}$", lines[4])
+    stamped = datetime.strptime(found.group(1), "%Y%m%d-%H%M%S").replace(
+        tzinfo=timezone.utc
+    )
+    assert abs(datetime.now(timezone.utc) - stamped) < timedelta(minutes=1)
+
+
+def test_temporary_file_is_made_beside_the_settings(tmp_path, capsys, monkeypatch):
+    home = tmp_path / "temp"
+    live(home)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+    lines = run(home, capsys)
+    assert lines[-1] == f"Updated: {settings(home)}"
+    assert not (tmp_path / "missing").exists()
+
+
+@pytest.fixture
+def ascii_locale():
+    old = locale.setlocale(locale.LC_CTYPE)
+    locale.setlocale(locale.LC_CTYPE, "C")
+    yield
+    locale.setlocale(locale.LC_CTYPE, old)
+
+
+def test_utf8_settings_under_an_ascii_locale(tmp_path, capsys, ascii_locale):
+    home = tmp_path / "ascii"
+    locale.setlocale(locale.LC_CTYPE, "C.UTF-8")
+    live(home)
+    locale.setlocale(locale.LC_CTYPE, "C")
+    run(home, capsys)
+    assert '"theme": "café"' in settings(home).read_text(encoding="utf-8")
+
+
+def test_help_prints_the_description(capsys):
+    assert setup.main(["--help"]) == 0
+    assert (
+        "Link Claude's configuration and merge the tracked user settings."
+        in capsys.readouterr().out
+    )
 
 
 def test_equal_data_with_different_layout_is_unchanged(tmp_path, capsys):
@@ -540,7 +598,9 @@ def test_tracked_file_and_documentation():
         "roles",
     ]
     readme = (ROOT / "README.md").read_text()
-    sections = {part.splitlines()[0]: part for part in readme.split("## ")[1:]}
+    sections = {
+        part.splitlines()[0]: part for part in re.split(r"^## ", readme, flags=re.M)[1:]
+    }
     assert "bash ~/Documents/claude-config/setup.sh" in sections["Setting up a machine"]
     assert "ln -s" not in sections["Setting up a machine"]
     for name in ("Handoff check registration", "Session naming registration"):

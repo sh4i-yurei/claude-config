@@ -6,11 +6,12 @@ doesn't fit this, change this file first, on purpose, in the same commit.
 ## The shape
 
 This repository is Claude Code's live configuration. `~/.claude/hooks`, `~/.claude/rules`,
-`~/.claude/skills` and `~/.claude/roles` are symbolic links into it, so whatever is on `main` in this checkout is what
-every running Claude session loads, the moment it lands. That is why work happens in a worktree
-under `~/Documents/worktrees/` and reaches `main` as one commit, never by switching branches
-here. Setup merges the tracked `user-settings.json` into `~/.claude/settings.json`, which stays outside the repository and wires the hooks to events. Codex
-also runs one of these hooks, `git-guard.py`, from its own `hooks.json`.
+`~/.claude/skills` and `~/.claude/roles` are symbolic links into it, so whatever is on `main`
+in this checkout is what every running Claude session loads, the moment it lands. That is why
+work happens in a worktree under `~/Documents/worktrees/` and reaches `main` as one commit,
+never by switching branches here. Setup merges the tracked `user-settings.json` into
+`~/.claude/settings.json`, which stays outside the repository and wires the hooks to events.
+Codex also runs one of these hooks, `git-guard.py`, from its own `hooks.json`.
 
 ## The pieces
 
