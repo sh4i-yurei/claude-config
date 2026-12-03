@@ -684,3 +684,7 @@
   reason: os.chmod sets the folder to 0700 right after os.makedirs creates it, so the mode makedirs was given never shows.
 - mutant: hooks.writing-style-gate.x_append_record__mutmut_15
   reason: os.chmod sets the folder to 0700 right after os.makedirs creates it, so the mode makedirs was given never shows.
+- mutant: tools.vault_item_create.x__parser__mutmut_28
+  reason: argparse falls back to the upper-cased option name FOLDER when the metavar is None, so the help text and every parse result are identical.
+- mutant: tools.vault_item_create.x__parser__mutmut_30
+  reason: Dropping the metavar argument gives argparse's default, the upper-cased option name FOLDER, so the help text and every parse result are identical.

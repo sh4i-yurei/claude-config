@@ -41,12 +41,20 @@ def _environment():
 
 
 def read_item(name):
+    exact = find_items(name)
+    if not exact:
+        raise VaultItemError(f'no vault item is named exactly "{name}"')
+    if len(exact) > 1:
+        raise VaultItemError(f'{len(exact)} vault items are named exactly "{name}"')
+    return exact[0]
+
+
+def _find_exact(kind, name, unavailable):
     _container_check()
     environment = _environment()
-    unavailable = f'nothing from the vault for "{name}". Is it unlocked? Run vu.'
     try:
         result = subprocess.run(
-            ["bw", "list", "items", "--search", name],
+            ["bw", "list", kind, "--search", name],
             env=environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -59,14 +67,39 @@ def read_item(name):
     if not isinstance(items, list):
         raise VaultItemError(unavailable)
 
-    exact = [
+    return [
         item for item in items if isinstance(item, dict) and item.get("name") == name
     ]
-    if not exact:
-        raise VaultItemError(f'no vault item is named exactly "{name}"')
-    if len(exact) > 1:
-        raise VaultItemError(f'{len(exact)} vault items are named exactly "{name}"')
-    return exact[0]
+
+
+def find_items(name):
+    return _find_exact(
+        "items", name, f'nothing from the vault for "{name}". Is it unlocked? Run vu.'
+    )
+
+
+def list_folders(name):
+    return _find_exact(
+        "folders",
+        name,
+        f'nothing from the vault for folder "{name}". Is it unlocked? Run vu.',
+    )
+
+
+def create_item(item):
+    _container_check()
+    request = base64.b64encode(json.dumps(item).encode())
+    try:
+        result = subprocess.run(
+            ["bw", "create", "item"],
+            input=request,
+            env=_environment(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as error:
+        raise VaultItemError("bw create could not run") from error
+    return result.returncode
 
 
 def sync():
