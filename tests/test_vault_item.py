@@ -120,6 +120,46 @@ class VaultItemTests(unittest.TestCase):
             ],
         )
 
+    def test_find_items_exact_empty_and_duplicate(self):
+        expected = json.loads(FIXTURE.read_text())[1]
+        with (
+            patch.dict(os.environ, self.environment, clear=True),
+            patch.object(vault_item, "CONTAINER_MARKER", self.marker),
+        ):
+            self.assertEqual(vault_item.find_items(TOKEN), [expected])
+            self.assertEqual(vault_item.find_items("missing exact item"), [])
+        self.copy_items(lambda items: items.append(json.loads(json.dumps(expected))))
+        with (
+            patch.dict(os.environ, self.environment, clear=True),
+            patch.object(vault_item, "CONTAINER_MARKER", self.marker),
+        ):
+            self.assertEqual(vault_item.find_items(TOKEN), [expected, expected])
+
+    def test_find_items_unavailable_and_junk(self):
+        for mode in ("failed-json", "not-json", "object"):
+            with (
+                self.subTest(mode=mode),
+                patch.dict(
+                    os.environ,
+                    {**self.environment, "FAKE_BW_MODE": mode},
+                    clear=True,
+                ),
+                patch.object(vault_item, "CONTAINER_MARKER", self.marker),
+            ):
+                with self.assertRaisesRegex(
+                    vault_item.VaultItemError, "nothing from the vault"
+                ):
+                    vault_item.find_items(TOKEN)
+        with (
+            patch.dict(
+                os.environ, {**self.environment, "FAKE_BW_MODE": "junk"}, clear=True
+            ),
+            patch.object(vault_item, "CONTAINER_MARKER", self.marker),
+        ):
+            self.assertEqual(
+                vault_item.find_items(TOKEN), [json.loads(FIXTURE.read_text())[1]]
+            )
+
     def test_session_file_unset_and_empty(self):
         for session in (None, ""):
             with self.subTest(session=session):

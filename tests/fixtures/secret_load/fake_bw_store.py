@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from uuid import uuid4
 from urllib.parse import urlparse
 
 
@@ -41,7 +42,11 @@ record(
 )
 if args == ["sync"]:
     if mode == "sync-fails" or (
-        mode == "late-sync-fails" and Path(os.environ["FAKE_BW_EDITS"]).exists()
+        mode == "late-sync-fails"
+        and any(
+            os.environ.get(name) and Path(os.environ[name]).exists()
+            for name in ("FAKE_BW_EDITS", "FAKE_BW_CREATES")
+        )
     ):
         print("dummy-session", file=sys.stderr)
         raise SystemExit(1)
@@ -52,6 +57,49 @@ if args == ["sync"]:
 if not os.environ.get("BW_SESSION"):
     print("Vault is locked.", file=sys.stderr)
     raise SystemExit(1)
+
+if len(args) == 4 and args[:3] == ["list", "folders", "--search"]:
+    folder_file = os.environ.get("FAKE_BW_FOLDERS")
+    folders = (
+        json.loads(Path(folder_file).read_text())
+        if folder_file and Path(folder_file).exists()
+        else []
+    )
+    print(
+        json.dumps(
+            [
+                folder
+                for folder in folders
+                if isinstance(folder, dict)
+                and args[3].lower() in str(folder.get("name") or "").lower()
+            ]
+        )
+    )
+    raise SystemExit(0)
+
+if args == ["create", "item"]:
+    item = json.loads(base64.b64decode(sys.stdin.buffer.read()))
+    record("FAKE_BW_CREATES", item)
+    if mode == "create-fails":
+        print("Error: dummy-session", file=sys.stderr)
+        raise SystemExit(1)
+    saved = json.loads(json.dumps(item))
+    saved["id"] = str(uuid4())
+    saved["revisionDate"] = "2026-12-03T00:00:00.000Z"
+    if mode == "create-wrong-type":
+        saved["type"] = 2 if saved["type"] == 1 else 1
+    if mode == "create-wrong-folder":
+        saved["folderId"] = "99999999-9999-4999-8999-999999999999"
+    if mode != "create-vanishes":
+        server = read("FAKE_BW_SERVER")
+        server.append(saved)
+        if mode == "create-twice":
+            second = json.loads(json.dumps(saved))
+            second["id"] = str(uuid4())
+            server.append(second)
+        write("FAKE_BW_SERVER", server)
+    print(json.dumps(saved))
+    raise SystemExit(0)
 
 if len(args) == 4 and args[:3] == ["list", "items", "--search"]:
     entries = [json.loads(line) for line in calls.read_text().splitlines()]
