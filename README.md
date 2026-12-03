@@ -11,6 +11,11 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
   `~/.claude/hooks/...` paths. `herdr-session-name.py` names an interactive session after its
   workspace.
 - `rules/`: instructions loaded into every session, such as the writing style.
+- `roles/`: one folder per worker role, each with a `settings.json` that the job runner hands
+  to that role's workers as flag settings from `~/.claude/roles/<role>/settings.json`. A role's
+  file sets its permissions, deny rules and sandbox. Claude Code lets only user, flag and managed
+  settings grant auto mode or keep unsandboxed commands off, so the file is passed by path and
+  never copied into a job's folder.
 - `tools/`: standalone scripts that aren't skills. `tools/token-usage/` measures where Claude
   Code's and Codex's tokens go, from their session files.
 - `tools/workflow/`: `labels.toml` defines global labels and repository-specific `scope:` labels.
@@ -39,7 +44,7 @@ backup rather than overwritten.
 
 ```bash
 git clone https://github.com/sh4i-yurei/claude-config.git ~/Documents/claude-config
-for d in skills hooks rules; do
+for d in skills hooks rules roles; do
   [ -e ~/.claude/$d ] && mv ~/.claude/$d ~/.claude/$d.bak-$(date +%Y%m%d)
   ln -s ~/Documents/claude-config/$d ~/.claude/$d
 done

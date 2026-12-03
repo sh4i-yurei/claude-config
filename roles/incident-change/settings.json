@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "defaultMode": "auto",
+    "disableBypassPermissionsMode": "disable",
+    "deny": [
+      "mcp__*",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "AskUserQuestion",
+      "Edit(.claude/**)",
+      "Edit(~/.claude/**)",
+      "Edit(~/Documents/claude-config/**)",
+      "Read(//run/user/1000/**)",
+      "Read(~/.config/Bitwarden CLI/**)",
+      "Read(~/.config/Bitwarden*/**)",
+      "Read(~/.var/app/com.bitwarden.desktop/**)",
+      "Read(//**/bw-session)",
+      "Read(~/Documents/lockbox/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.codex/auth.json)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.git-credentials)",
+      "Read(~/.ssh/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.local/share/keyrings/**)",
+      "Read(~/.openrig/secrets/**)",
+      "Read(~/.openrig/private/**)",
+      "Read(~/.openrig/activity-hook-token)",
+      "Read(~/.npmrc)",
+      "Read(~/.ansible/galaxy_token)",
+      "Read(//**/.env)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "network": {
+      "allowedDomains": []
+    }
+  }
+}
