@@ -1903,9 +1903,17 @@ class VaultGuardInProcessTests(VaultGuardTests):
                     if agent not in case:
                         continue
                     with self.subTest(case=case["name"], agent=agent):
-                        reason = in_process_decision(
-                            command, agent, str(paths[case["cwd"]])
-                        )
+                        previous_seat = os.environ.pop("OPENRIG_SESSION_NAME", None)
+                        if "seat" in case:
+                            os.environ["OPENRIG_SESSION_NAME"] = case["seat"]
+                        try:
+                            reason = in_process_decision(
+                                command, agent, str(paths[case["cwd"]])
+                            )
+                        finally:
+                            os.environ.pop("OPENRIG_SESSION_NAME", None)
+                            if previous_seat is not None:
+                                os.environ["OPENRIG_SESSION_NAME"] = previous_seat
                         self.assertEqual("deny" if reason else "allow", case[agent])
                         if reason and case.get("reason"):
                             label = case["reason"]
@@ -1948,6 +1956,10 @@ class VaultGuardInProcessTests(VaultGuardTests):
                                 expected = "rig send needs --verify, which checks that the message left the seat's input box and presses one checked Enter if it didn't: rig send --verify <address> \"<one line>\" (OpenRig team decision 13)."
                             elif label == "codex reuse":
                                 expected = "Every Codex build and fix round runs in a fresh session: start a new codex exec instead of resuming or forking an old one (codex-build-loop, step 2)."
+                            elif label == "seat permissions":
+                                expected = f"Only openrig-team-owner@workflow-engine may run rig seat set-permissions; this session is {case['seat']}."
+                            elif label == "seat permissions no name":
+                                expected = "Only openrig-team-owner@workflow-engine may run rig seat set-permissions; this session has no OPENRIG_SESSION_NAME."
                             elif label.startswith("unknown codex option "):
                                 word = label.removeprefix("unknown codex option ")
                                 expected = f"The guard can't judge this codex command: it doesn't know the option {word}."

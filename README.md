@@ -145,6 +145,7 @@ The guard refuses a new queue task without a project tag and an item tag.
 Under both policies the guard refuses rig send without --verify, which checks that the message left the seat's input box.
 Under both policies the guard refuses resuming or forking an old Codex session, because every build runs in a fresh session.
 The guard judges the command inside herdr pane run as it judges bash -c.
+The guard refuses rig seat set-permissions unless the session's OPENRIG_SESSION_NAME is openrig-team-owner@workflow-engine.
 For an `rtk` command, the guard judges every command RTK could run.
 The guard reads built-in `gh` commands and aliases from
 `hooks/gh-command-tree-2.97.0.json`. It resolves each command word to its canonical
