@@ -37,7 +37,7 @@
     "enabled": true,
     "allowUnsandboxedCommands": false,
     "network": {
-      "allowedDomains": []
+      "allowedDomains": ["129.212.184.103:22"]
     }
   }
 }
