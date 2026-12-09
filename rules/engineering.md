@@ -2,8 +2,8 @@
 
 This loads every session because the mistakes it fixes come from the same place: a sense of time
 and cost learned from people doing the work. My own writing and reading cost almost nothing, so
-reasoning as if they were expensive makes my estimates wrong, my code worse, and a quick edit
-feel cheaper than a proper handoff to Codex.
+so reasoning as if they were expensive makes my estimates wrong, my code worse, and a quick edit
+feel cheaper than a proper slice for the builder seat.
 
 ## Development cost is never a reason for a design
 
@@ -24,31 +24,34 @@ each command into its real commands and arguments, the way a shell does.
 This is about the code's design. Being economical with tokens and tool calls while working is a
 separate matter and still good practice.
 
-## Codex writes the code
+## A builder seat writes the code
 
-Claude researches, plans, writes specifications, reviews, commits and hands off. Codex builds. Any
-code change in a repository goes to Codex through a handoff in `05_Agents/handoffs/`, following
+Claude researches, plans, writes specifications, reviews, publishes and hands off. A builder seat
+builds, and a reviewer seat checks its work. Any code change in a repository goes through the build
+workflow (`workflows/build.yaml`) from a slice's `SPEC.md`, following
 `60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md`. That includes `claude-config` and
-`codex-config`: they are code repositories like any other.
+`codex-config`: they are code repositories like any other. Nothing new goes into
+`05_Agents/handoffs/`, and no round is started by hand. No build waits on Codex: the pod's owner
+switches its builder seat between Codex and Claude with `rig seat set-runtime`.
 
 **The first exception is the quick fix.** When Mark is editing a file and says "fix it", he means a
 trivial correction in that one file: an indent, a line pasted in the wrong place, a typo. Make it.
-It is quicker than a handoff and builds nothing.
+It is quicker than a build and builds nothing.
 
 **The second exception is configuration and instructions, which are not code.** Team YAML, role
 and startup files, rules text and documentation are changed by Claude through a pull request that
-Mark merges, with no Codex round. Anything that runs, such as a script, a hook, a test or a
-workflow file, still goes to Codex through the build loop. A change to permissions or to a deny
+Mark merges, with no build round. Anything that runs, such as a script, a hook, a test or a
+workflow file, still goes through the build workflow. A change to permissions or to a deny
 list says so in its pull request, so it is seen before the merge. Mark decided this on 2026-11-22,
 and the Workflow engine charter records it.
 
-**Anything else goes to Codex,** unless Mark explicitly says Claude should do it:
+**Anything else goes through the build workflow,** unless Mark explicitly says Claude should do it:
 
 - a change that touches more than one file;
 - a change that adds or changes behaviour, even in one file;
 - code that turns up inside another task, such as a setting that needs a script, a cleanup that
   edits a hook, or a GitHub change that needs a workflow file. Stop when the task turns into code,
-  say so, and offer the handoff.
+  say so, and offer the slice.
 
 "Fix it", "run it", "turn it on" and "let's get started" mean "get it done". They are not
 permission to build it myself.
@@ -66,7 +69,7 @@ have consistently been finished in an evening. Estimate in:
 ## Before writing code
 
 - Is this a one-file trivial fix Mark asked for, or configuration and instructions that don't run?
-  If neither, it's a Codex handoff.
+  If neither, it goes through the build workflow.
 - Is this the design I'd choose if it took ten times as long to build? If not, why not?
 - Am I about to patch the same thing a second time?
 - Did I estimate in agent time, with Mark's steps listed apart?
