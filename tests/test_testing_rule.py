@@ -25,11 +25,12 @@ def test_always_loaded_testing_rule_covers_build_and_evidence():
         "timestamps",
         "no test of behaviour could kill it",
         "only a test pinning an internal detail could kill",
-        "_Templates/handoff-codex-build.md",
-        "pre-handoff checklist",
-        "verification gate",
+        "A build starts from a slice's `SPEC.md`",
+        "The reviewer reproduces each blocking finding",
+        "proves its fix test-first in `PROOF.md`",
+        "CI's mutation run gates the merge",
+        "stand-in proof",
         "fail without the change",
-        "read-only pre-flight",
         "40_Reference/testing-standard.md",
         "60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md",
     ):
@@ -40,7 +41,7 @@ def test_testing_rule_explains_why_it_loads_and_gives_a_concrete_example():
     rule = (ROOT / "rules/testing.md").read_text()
     prose = " ".join(rule.split())
     assert (
-        "This loads every session because a build can start outside a handoff, and the "
+        "This loads every session because a build can start outside a slice, and the "
         "testing bar must still apply."
     ) in prose
     assert (
