@@ -2,7 +2,7 @@
 skills/synced/
 __pycache__/
 
-# Installed and overwritten by herdr and OpenRig, not authored here.
+# Written by tools on install and sync, not authored here.
 hooks/herdr-agent-state.sh
 skills/.trash/
 skills/openrig-skills/
