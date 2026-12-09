@@ -8,3 +8,13 @@ skills/.trash/
 skills/openrig-skills/
 skills/refocusing/
 skills/rigs/
+
+# Files OpenRig writes into a seat's working directory. A seat works in this
+# repository, so these stay out of git and out of the idle reaper's clean-checkout check.
+CLAUDE.local.md
+.claude/plugins/
+.claude/skills/
+.claude/agents/
+.openrig/
+.rigged-checkpoint-*.md
+.mcp.json
