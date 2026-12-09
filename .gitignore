@@ -1,3 +1,10 @@
 # Plugin sync cache, written by Claude Code when skills sync. Not authored content.
 skills/synced/
 __pycache__/
+
+# Installed and overwritten by herdr and OpenRig, not authored here.
+hooks/herdr-agent-state.sh
+skills/.trash/
+skills/openrig-skills/
+skills/refocusing/
+skills/rigs/
