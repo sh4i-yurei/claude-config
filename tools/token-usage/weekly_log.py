@@ -43,7 +43,7 @@ def _highest_for(data, reset):
     for raw in data.split(b"\n"):
         try:
             found = _reading(json.loads(raw))
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if found is not None and found[0] == reset:
             if highest is None or found[1] > highest:

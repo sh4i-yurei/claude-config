@@ -1,4 +1,3 @@
-import copy
 import datetime
 import importlib.util
 import io
@@ -7,6 +6,7 @@ import os
 from pathlib import Path
 import random
 import re
+import runpy
 import subprocess
 import sys
 import threading
@@ -459,6 +459,35 @@ def test_c12_runs_as_a_script(tmp_path):
     assert entry["used_percentage"] == 74
     assert entry["resets_at"] == RESET
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", entry["ts"])
+
+
+def test_c12_main_block_runs_in_process(tmp_path, monkeypatch):
+    class Std:
+        def __init__(self, buffer):
+            self.buffer = buffer
+
+    out = Out()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setattr(sys, "stdin", Std(io.BytesIO(RENDER)))
+    monkeypatch.setattr(sys, "stdout", Std(out))
+    with pytest.raises(SystemExit) as error:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert error.value.code == 0
+    assert out.data == RENDER
+    entry = json.loads((tmp_path / "claude/usage/weekly.jsonl").read_text())
+    assert entry["used_percentage"] == 74
+
+
+def test_c6_a_log_line_nested_too_deep_does_not_end_the_read(weekly):
+    path = log_path()
+    path.parent.mkdir(parents=True)
+    deep = b"[" * 1000000 + b"]" * 1000000
+    path.write_bytes(deep + b"\n")
+    code, out = run(weekly, RENDER)
+    assert code == 0
+    assert out.data == RENDER
+    lines = path.read_bytes().split(b"\n")
+    assert json.loads(lines[-2])["used_percentage"] == 74
 
 
 # C13
