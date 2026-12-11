@@ -714,3 +714,9 @@
   reason: os.environ.get with a None default returns None for an unset variable, and None and the empty string are both falsy, so the guard takes the same no-session-name branch and gives the same reply.
 - mutant: hooks.git-guard.x_rig_seat_problem__mutmut_15
   reason: os.environ.get without a default returns None for an unset variable, and None and the empty string are both falsy, so the guard takes the same no-session-name branch and gives the same reply.
+- mutant: tools.token-usage.weekly_log.x__highest_for__mutmut_15
+  reason: Replacing > with >= only changes the result when two counted lines for one reset hold the same percentage, and then the highest is the same value either way.
+- mutant: tools.token-usage.weekly_log.x__record__mutmut_5
+  reason: A missing rate_limits key gives None here instead of an empty dict, the following .get raises AttributeError, and that is caught and returns without a reading, the same as the empty dict does.
+- mutant: tools.token-usage.weekly_log.x__record__mutmut_7
+  reason: Dropping the default makes .get return None for a missing rate_limits key, the following .get raises AttributeError, and that is caught and returns without a reading, the same as the empty dict does.
