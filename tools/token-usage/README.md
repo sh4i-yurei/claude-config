@@ -58,6 +58,28 @@ systemctl --user enable --now token-meter.timer
   recomputes every later call. It reports two bounds: step by step, where each step's output is
   condensed and no calls disappear, and whole runs, where a run of steps becomes one request.
 
+## The weekly log
+
+The meter needs the real weekly figure, and Claude Code hands it to the statusline command on every
+render. Each session reports the last figure it saw, and idle sessions keep reporting old, lower
+ones, so a file that the latest writer overwrites would show whichever session rendered last.
+Within one week the real figure only rises, so `weekly_log.py` keeps a line only when it beats the
+highest figure already logged for the same week. The highest line for the current week is then the
+freshest real reading.
+
+The log is `$CLAUDE_CONFIG_DIR/usage/weekly.jsonl`, or `~/.claude/usage/weekly.jsonl` when that
+variable is unset or empty. Each line holds `resets_at`, `ts` and `used_percentage`. The log's
+modification time is the time of the last valid reading, so a reader can tell a live logger from one
+that stopped.
+
+To install it, replace the `statusLine.command` in `~/.claude/settings.json` with
+`/usr/bin/python3 <path to claude-config>/tools/token-usage/weekly_log.py | ` followed by the
+existing command, unchanged. The script passes its input through untouched and never fails, so the
+bar renders as before.
+
+A reading can only be beaten, never lowered, within its week. To repair a wrong reading, delete its
+line from the log.
+
 ## Limits
 
 - The characters-per-token rates were fitted on 2026-10-01 against Opus 5 and Codex's tokenizers.
