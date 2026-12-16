@@ -110,6 +110,23 @@ if args == ["create", "item"]:
                 serialization.PrivateFormat.OpenSSH,
                 serialization.NoEncryption(),
             ).decode()
+    if mode == "create-no-ssh-key":
+        saved["sshKey"] = None
+    if mode == "create-garbled-private" and saved.get("sshKey"):
+        saved["sshKey"]["privateKey"] = "not a private key"
+    if mode == "create-ecdsa-private" and saved.get("sshKey"):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        saved["sshKey"]["privateKey"] = (
+            ec.generate_private_key(ec.SECP256R1())
+            .private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.OpenSSH,
+                serialization.NoEncryption(),
+            )
+            .decode()
+        )
     if mode != "create-vanishes":
         server = read("FAKE_BW_SERVER")
         server.append(saved)

@@ -217,6 +217,9 @@ class VaultItemCreateTests(unittest.TestCase):
             "create-twice",
             "create-wrong-public",
             "create-wrong-private",
+            "create-no-ssh-key",
+            "create-garbled-private",
+            "create-ecdsa-private",
         ):
             with self.subTest(mode=mode):
                 self.server.write_text("[]")
@@ -256,6 +259,23 @@ class VaultItemCreateTests(unittest.TestCase):
             out,
             f'created "diagnosis ed25519" (ssh-key, folder Infra)\n{item["sshKey"]["publicKey"]}\n{item["sshKey"]["keyFingerprint"]}\n',
         )
+
+    def test_ssh_key_missing_cryptography_in_process(self):
+        blocked = {
+            "cryptography.hazmat.primitives.asymmetric.ed25519": None,
+            "cryptography.hazmat.primitives.serialization": None,
+        }
+        with patch.dict(sys.modules, blocked):
+            result = self.run_command("x", "--type", "ssh-key")
+        self.assertEqual(
+            result,
+            (
+                1,
+                "",
+                "vault-item-create: --type ssh-key needs the Python package cryptography\n",
+            ),
+        )
+        self.assertEqual(self.calls(), [])
 
     def test_ssh_key_missing_cryptography(self):
         script = (
