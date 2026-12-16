@@ -1,5 +1,5 @@
 [Unit]
-Description=Report the week's Claude tokens to Operator (Token baseline decision 14)
+Description=Report the week's real Claude usage to Operator (Token baseline decision 17)
 
 [Service]
 Type=oneshot

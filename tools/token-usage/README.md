@@ -29,26 +29,6 @@ python3 ~/Documents/claude-config/tools/token-usage/simulate.py codex
 
 `claude_tokens.py --projects FOLDER` reads Claude Code project folders from `FOLDER`; without this option it reads `~/.claude/projects`. `--since WHEN` and `--until WHEN` keep the Claude sessions that started in that window, as they do for `codex_tokens.py`; a subagent goes with its session.
 
-## The weekly meter
-
-`meter.py` prints the current Claude token week's total, its pace against 73M tokens, the total by
-model, and the projected run-out. It recomputes the report from session files on every run and
-keeps no state. `--projects FOLDER` selects the Claude projects folder, `--now WHEN` sets the
-reporting time using an ISO 8601 date or date and time, and `--post` sends queue rows. Without
-`--post`, the report is printed only.
-
-With `--post`, the meter puts a routine row on Operator's queue when the week crosses its pace
-line and an urgent row when it crosses 85% of 73M tokens. A run during the 14:00 UTC hour also
-posts a daily report without a nudge.
-
-From the repository root, install the user timer by hand:
-
-```bash
-cp tools/token-usage/systemd/token-meter.service tools/token-usage/systemd/token-meter.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now token-meter.timer
-```
-
 - `claude_tokens.py` and `codex_tokens.py` parse the session files into `items.jsonl`,
   `calls.jsonl`, `cx_items.jsonl` and `cx_calls.jsonl`.
 - `analyze_claude.py` ranks what put tokens into Claude's context. Its modes are `top`, `tools`,
@@ -80,8 +60,33 @@ bar renders as before.
 A reading can only be beaten, never lowered, within its week. To repair a wrong reading, delete its
 line from the log.
 
-## Limits
+## The weekly meter
 
+`meter.py` reports the highest logged percentage for the current week against the week's pace
+line, and projects when that pace would use the full week. It reads `weekly.jsonl` through the
+logger's path rule and keeps no state. `--now WHEN` sets the reporting time using an ISO 8601 date
+or date and time, and `--post` sends queue rows. Without `--post`, it only prints the report.
+
+With `--post`, a crossing of the pace line posts a routine row to Operator, and a crossing of 85%
+posts an urgent row. A run during the 14:00 UTC hour also posts a daily report without a nudge.
+When the log is older than 15 minutes, the report says `no live reading` and no alert is posted.
+
+From the repository root, install the user timer by hand:
+
+```bash
+cp tools/token-usage/systemd/token-meter.service tools/token-usage/systemd/token-meter.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now token-meter.timer
+```
+
+- A live log means the logger is being fed. Idle sessions can repaint an old figure and refresh
+  its modification time, while usage in a session that renders nothing is unseen. The reported
+  reading is therefore a lower bound on current usage.
+- A crossing can be missed if the log is stale as usage crosses a mark and goes live more than
+  three hours later. The earlier reading is then already over the mark, so no alert is posted;
+  the daily row's `no live reading` is the only sign while the log remains stale.
+
+## Limits
 - The characters-per-token rates were fitted on 2026-10-01 against Opus 5 and Codex's tokenizers.
   Refit them if a model changes: the regression is in the 2026-10-01 session record and the method
   is in the vault, in `00_Inbox/local-agent-layer-idea.md` under "What put the tokens there".
