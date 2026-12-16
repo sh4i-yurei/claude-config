@@ -596,6 +596,7 @@ def test_tracked_file_and_documentation():
         "user-settings.json",
         "setup.sh",
         "roles",
+        "ARCHITECTURE.md",
     ]
     readme = (ROOT / "README.md").read_text()
     sections = {

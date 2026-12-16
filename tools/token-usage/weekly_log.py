@@ -6,7 +6,7 @@ reading, appends it to a log if it beats the highest reading already logged for
 the same week. It never fails and never waits, because the status bar waits for
 it to exit.
 
-This script owns the log's line format. The meter reads the log.
+This script owns the log's line format. The meter uses log_line and log_path.
 """
 
 import datetime
@@ -31,20 +31,38 @@ def _reading(entry):
     return reset, percentage
 
 
-def _log_path():
+def log_path():
     folder = os.environ.get("CLAUDE_CONFIG_DIR")
     base = Path(folder) if folder else Path.home() / ".claude"
     return base / "usage" / "weekly.jsonl"
+
+
+def log_line(raw):
+    """Parse one logged reading, including its optional UTC timestamp."""
+    try:
+        entry = json.loads(raw)
+        found = _reading(entry)
+    except (ValueError, RecursionError):
+        return None
+    if found is None:
+        return None
+    stamp = entry.get("ts")
+    when = None
+    if isinstance(stamp, str):
+        try:
+            when = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            pass
+        else:
+            when = when.replace(tzinfo=datetime.timezone.utc)
+    return found[0], found[1], when
 
 
 def _highest_for(data, reset):
     """The highest counted percentage for this reset in the log's bytes, or None."""
     highest = None
     for raw in data.split(b"\n"):
-        try:
-            found = _reading(json.loads(raw))
-        except (ValueError, RecursionError):
-            continue
+        found = log_line(raw)
         if found is not None and found[0] == reset:
             if highest is None or found[1] > highest:
                 highest = found[1]
@@ -59,7 +77,7 @@ def _record(raw, now):
     if found is None:
         return
     reset, percentage = found
-    path = _log_path()
+    path = log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         data = path.read_bytes()
@@ -99,7 +117,10 @@ def main(stdin=None, stdout=None, now=None):
         except Exception:
             pass
     try:
-        _record(raw, now if now is not None else datetime.datetime.now(datetime.timezone.utc))
+        _record(
+            raw,
+            now if now is not None else datetime.datetime.now(datetime.timezone.utc),
+        )
     except Exception:
         pass
     return 0

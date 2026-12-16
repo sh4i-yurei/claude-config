@@ -1,21 +1,15 @@
-"""Report the current Claude token week and optionally post it to Operator."""
+"""Report the current Claude usage week from the weekly log and optionally post it."""
 
 import argparse
-from collections import Counter
-from datetime import datetime, time, timedelta, timezone
-import json
-import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import claude_tokens
+import weekly_log
 
 
-LIMIT = 73_000_000
-MARK = 62_050_000
 WEEK = 604_800
 UTC = timezone.utc
 STAMP = "%Y-%m-%dT%H:%MZ"
@@ -31,157 +25,50 @@ def iso_time(value):
     return moment.astimezone(UTC)
 
 
-def week_start(now):
-    tuesday = now.date() - timedelta(days=(now.weekday() - 1) % 7)
-    start = datetime.combine(tuesday, time(17), UTC)
-    return start - timedelta(days=7) if start > now else start
+def _logged_readings(path, now):
+    """Return the current reset and its timestamped readings, or no reset."""
+    try:
+        data = path.read_bytes()
+        mtime = path.stat().st_mtime
+    except FileNotFoundError:
+        return None, [], None, None
+    except OSError as error:
+        return None, [], None, error
+    readings = []
+    for raw in data.split(b"\n"):
+        found = weekly_log.log_line(raw)
+        if found is None or found[2] is None or found[2] > now:
+            continue
+        readings.append(found)
+    now_seconds = now.timestamp()
+    resets = [reset for reset, _, _ in readings
+              if now_seconds < reset <= now_seconds + WEEK]
+    if not resets:
+        return None, [], mtime, None
+    reset = min(resets)
+    return reset, [(amount, stamp) for r, amount, stamp in readings if r == reset], mtime, None
 
 
-def counted_calls(path, start, now):
-    calls = []
-    with path.open() as source:
-        for line in source:
-            call = json.loads(line)
-            stamp = call.get("ts")
-            if not call.get("new") or not isinstance(stamp, str) or not stamp:
-                continue
-            try:
-                moment = datetime.fromisoformat(stamp)
-            except ValueError:
-                continue
-            if moment.tzinfo is None:
-                continue
-            if start <= moment < now:
-                tokens = call["in"] + call["cw"] + call["out"]
-                calls.append((moment, call.get("model") or "unknown", tokens))
-    return calls
+def _highest_at(readings, moment):
+    highest = None
+    for amount, stamp in readings:
+        if stamp <= moment and (highest is None or amount > highest[0]):
+            highest = amount, stamp
+    return highest
 
 
-def main(argv=None, run=None):
-    parser = argparse.ArgumentParser(prog="meter.py", description=__doc__)
-    parser.add_argument(
-        "--projects", metavar="FOLDER", default=os.path.expanduser("~/.claude/projects")
-    )
-    parser.add_argument("--now", metavar="WHEN", type=iso_time)
-    parser.add_argument("--post", action="store_true")
-    args = parser.parse_args(argv)
-    now = args.now if args.now is not None else datetime.now(UTC)
-    start = week_start(now)
-    end = start + timedelta(seconds=WEEK)
-    earlier = now - timedelta(hours=3)
-
-    with tempfile.TemporaryDirectory() as folder:
-        previous = os.environ.get("TOKEN_USAGE_OUT")
-        try:
-            os.environ["TOKEN_USAGE_OUT"] = folder
-            claude_tokens.main(["--projects", args.projects])
-        finally:
-            if previous is None:
-                del os.environ["TOKEN_USAGE_OUT"]
-            else:
-                os.environ["TOKEN_USAGE_OUT"] = previous
-        calls = counted_calls(Path(folder) / "calls.jsonl", start, now)
-
-    elapsed = (now - start).total_seconds()
-    total = sum(tokens for _, _, tokens in calls)
-    line = LIMIT * elapsed / WEEK
-    models = Counter()
-    for _, model, tokens in calls:
-        models[model] += tokens
-    lines = [
-        f"week {start.strftime(STAMP)} to {end.strftime(STAMP)}, now {now.strftime(STAMP)}, {100 * elapsed / WEEK:.1f}% gone",
-        f"spent {total / 1e6:.1f}M of 73.0M ({100 * total / LIMIT:.1f}%), line {line / 1e6:.1f}M",
-    ]
-    lines.extend(
-        f"  {model} {tokens / 1e6:.1f}M"
-        for model, tokens in sorted(
-            models.items(), key=lambda item: (-item[1], item[0])
-        )
-        if tokens
-    )
-    if total == 0:
-        lines.append("won't run out this week at its average rate")
-    else:
-        runout = start + timedelta(seconds=elapsed * LIMIT / total)
-        if runout >= end:
-            lines.append("won't run out this week at its average rate")
-        elif runout <= now:
-            lines.append(
-                f"ran out {runout.strftime(STAMP)} at this week's average rate"
-            )
-        else:
-            lines.append(
-                f"runs out {runout.strftime(STAMP)} at this week's average rate"
-            )
-
-    previous_total = sum(tokens for moment, _, tokens in calls if moment < earlier)
-    previous_line = LIMIT * max((earlier - start).total_seconds(), 0) / WEEK
-    crossed_line = total > line and previous_total <= previous_line
-    crossed_mark = total > MARK and previous_total <= MARK
-    if crossed_line:
-        lines.append(f"crossed its line since {earlier.strftime(STAMP)}")
-    if crossed_mark:
-        lines.append(f"crossed 85% of 73.0M since {earlier.strftime(STAMP)}")
-    print("\n".join(lines))
-
-    if not args.post:
-        return 0
-    body = "\n".join(lines)
-    pending = []
-    if crossed_mark:
-        pending.append(
-            (
-                "urgent",
-                f"Claude week past 85%: {total / 1e6:.1f}M of 73.0M; seats finish their step and park",
-                False,
-            )
-        )
-    elif crossed_line:
-        pending.append(
-            (
-                "routine",
-                f"Claude week over its line: {total / 1e6:.1f}M of 73.0M, line {line / 1e6:.1f}M",
-                False,
-            )
-        )
-    if now.hour == 14:
-        pending.append(
-            (
-                "routine",
-                f"Claude week report: {total / 1e6:.1f}M of 73.0M, line {line / 1e6:.1f}M",
-                True,
-            )
-        )
-
+def _post(rows, body, run):
     status = 0
-    for priority, summary, daily in pending:
+    for priority, summary, daily in rows:
         command = [
-            "/bin/bash",
-            "-lc",
-            'exec distrobox "$@"',
-            "_",
-            "enter",
-            "dev",
-            "--",
-            "bash",
-            "-lc",
-            'exec "$@"',
-            "_",
-            "rig",
-            "queue",
-            "create",
-            "--source",
-            "token-meter@workflow-engine",
-            "--destination",
-            "main-lead@hq",
-            "--priority",
-            priority,
-            "--tags",
-            "project:token-baseline-and-quick-wins,item:E,token-meter",
-            "--summary",
-            summary,
-            "--body",
-            body,
+            "/bin/bash", "-lc", 'exec distrobox "$@"', "_", "enter", "dev", "--",
+            "bash", "-lc", 'exec "$@"', "_", "rig", "queue", "create",
+            "--source", "token-meter@workflow-engine",
+            "--destination", "main-lead@hq",
+            "--priority", priority,
+            "--tags", "project:token-baseline-and-quick-wins,item:E,token-meter",
+            "--summary", summary,
+            "--body", body,
         ]
         if daily:
             command.append("--no-nudge")
@@ -190,6 +77,76 @@ def main(argv=None, run=None):
             print(f"rig queue create exited {result.returncode}", file=sys.stderr)
             status = 1
     return status
+
+
+def main(argv=None, run=None):
+    parser = argparse.ArgumentParser(prog="meter.py", description=__doc__)
+    parser.add_argument("--now", metavar="WHEN", type=iso_time)
+    parser.add_argument("--post", action="store_true")
+    args = parser.parse_args(argv)
+    now = args.now if args.now is not None else datetime.now(UTC)
+    path = weekly_log.log_path()
+    reset, readings, mtime, error = _logged_readings(path, now)
+    current = _highest_at(readings, now)
+    rows = []
+    if error is not None:
+        lines = [f"no reading for this week: can't read {path} ({error.strerror})"]
+        live = False
+    elif reset is None or current is None:
+        lines = [f"no reading for this week in {path}"]
+        live = False
+    else:
+        end = datetime.fromtimestamp(reset, UTC)
+        start = end - timedelta(seconds=WEEK)
+        elapsed = (now - start).total_seconds()
+        gone = 100 * elapsed / WEEK
+        earlier = now - timedelta(hours=3)
+        lines = [
+            f"week {start.strftime(STAMP)} to {end.strftime(STAMP)}, now {now.strftime(STAMP)}, {gone:.1f}% gone"
+        ]
+        live = now.timestamp() - mtime <= 900
+        if not live:
+            changed = datetime.fromtimestamp(mtime, UTC)
+            lines.append(f"no live reading: the weekly log last changed {changed.strftime(STAMP)}")
+        else:
+            amount, stamp = current
+            lines.append(f"used {amount:g}% at {stamp.strftime(STAMP)}, line {gone:.1f}%")
+            if amount == 0:
+                lines.append("won't run out this week at its average rate")
+            else:
+                seconds = elapsed * 100 / amount
+                if seconds >= WEEK:
+                    lines.append("won't run out this week at its average rate")
+                else:
+                    runout = start + timedelta(seconds=seconds)
+                    verb = "ran out" if runout <= now else "runs out"
+                    lines.append(f"{verb} {runout.strftime(STAMP)} at this week's average rate")
+            previous = _highest_at(readings, earlier)
+            previous_line = 100 * (earlier - start).total_seconds() / WEEK
+            crossed_line = amount > gone and (
+                previous is None or previous[0] <= previous_line
+            )
+            crossed_mark = amount > 85 and (
+                previous is None or previous[0] <= 85
+            )
+            if crossed_line:
+                lines.append(f"crossed its line since {earlier.strftime(STAMP)}")
+            if crossed_mark:
+                lines.append(f"crossed 85% of the week since {earlier.strftime(STAMP)}")
+            if crossed_mark:
+                rows.append(("urgent", f"Claude week past 85%: {amount:g}% used, line {gone:.1f}%", False))
+            elif crossed_line:
+                rows.append(("routine", f"Claude week over its line: {amount:g}% used, line {gone:.1f}%", False))
+    if now.hour == 14:
+        summary = (
+            f"Claude week report: {current[0]:g}% used, line {gone:.1f}%"
+            if live else "Claude week report: no live reading"
+        )
+        rows.append(("routine", summary, True))
+    print("\n".join(lines))
+    if not args.post:
+        return 0
+    return _post(rows, "\n".join(lines), run)
 
 
 if __name__ == "__main__":
