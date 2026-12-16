@@ -38,6 +38,7 @@ record(
         "args": args,
         "session": os.environ.get("BW_SESSION"),
         "nointeraction": os.environ.get("BW_NOINTERACTION"),
+        "quiet": os.environ.get("BW_QUIET"),
     },
 )
 if args == ["sync"]:
@@ -90,6 +91,25 @@ if args == ["create", "item"]:
         saved["type"] = 2 if saved["type"] == 1 else 1
     if mode == "create-wrong-folder":
         saved["folderId"] = "99999999-9999-4999-8999-999999999999"
+    if mode in ("create-wrong-public", "create-wrong-private") and saved.get("sshKey"):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        other = Ed25519PrivateKey.generate()
+        if mode == "create-wrong-public":
+            saved["sshKey"]["publicKey"] = (
+                other.public_key()
+                .public_bytes(
+                    serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+                )
+                .decode()
+            )
+        else:
+            saved["sshKey"]["privateKey"] = other.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.OpenSSH,
+                serialization.NoEncryption(),
+            ).decode()
     if mode != "create-vanishes":
         server = read("FAKE_BW_SERVER")
         server.append(saved)

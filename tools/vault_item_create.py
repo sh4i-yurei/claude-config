@@ -1,7 +1,9 @@
 #!/usr/bin/python3
-"""Create an empty Vaultwarden item."""
+"""Create an empty login or note, or generate a Vaultwarden SSH key item."""
 
 import argparse
+import base64
+import hashlib
 import sys
 
 import vault_item
@@ -10,7 +12,7 @@ import vault_item
 def _parser():
     parser = argparse.ArgumentParser(prog="vault-item-create")
     parser.add_argument("name", metavar="NAME")
-    parser.add_argument("--type", choices=("login", "note"), default="login")
+    parser.add_argument("--type", choices=("login", "note", "ssh-key"), default="login")
     parser.add_argument("--folder", metavar="FOLDER")
     return parser
 
@@ -20,7 +22,7 @@ def _empty_item(name, kind, folder_id):
         "organizationId": None,
         "collectionIds": None,
         "folderId": folder_id,
-        "type": 1 if kind == "login" else 2,
+        "type": {"login": 1, "note": 2, "ssh-key": 5}[kind],
         "name": name,
         "notes": None,
         "favorite": False,
@@ -35,7 +37,80 @@ def _empty_item(name, kind, folder_id):
     }
 
 
+def _ssh_support():
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import (
+            Encoding,
+            NoEncryption,
+            PrivateFormat,
+            PublicFormat,
+            load_ssh_private_key,
+            load_ssh_public_key,
+        )
+    except ImportError:
+        raise vault_item.VaultItemError(
+            "--type ssh-key needs the Python package cryptography"
+        ) from None
+    return (
+        Ed25519PrivateKey,
+        Encoding,
+        NoEncryption,
+        PrivateFormat,
+        PublicFormat,
+        load_ssh_public_key,
+        load_ssh_private_key,
+    )
+
+
+def _generate_ssh_key(support):
+    private_type, encoding, no_encryption, private_format, public_format, _, _ = support
+    private = private_type.generate()
+    private_text = private.private_bytes(
+        encoding.PEM, private_format.OpenSSH, no_encryption()
+    ).decode()
+    public_text = (
+        private.public_key()
+        .public_bytes(encoding.OpenSSH, public_format.OpenSSH)
+        .decode()
+    )
+    blob = base64.b64decode(public_text.split()[1])
+    fingerprint = "SHA256:" + base64.b64encode(
+        hashlib.sha256(blob).digest()
+    ).decode().rstrip("=")
+    return {
+        "privateKey": private_text,
+        "publicKey": public_text,
+        "keyFingerprint": fingerprint,
+    }
+
+
+def _confirm_ssh_key(stored, created, support):
+    if not isinstance(stored, dict):
+        return False
+    private_type, encoding, _, _, public_format, load_public, load_private = support
+    try:
+        created_public = load_public(created["publicKey"].encode())
+        stored_public = load_public(stored["publicKey"].encode())
+        stored_private = load_private(stored["privateKey"].encode(), None)
+        if not isinstance(stored_private, private_type):
+            return False
+        raw_created = created_public.public_bytes(encoding.Raw, public_format.Raw)
+        raw_stored = stored_public.public_bytes(encoding.Raw, public_format.Raw)
+        raw_private_public = stored_private.public_key().public_bytes(
+            encoding.Raw, public_format.Raw
+        )
+        return (
+            raw_stored == raw_created
+            and raw_private_public == raw_created
+            and stored["keyFingerprint"] == created["keyFingerprint"]
+        )
+    except Exception:
+        return False
+
+
 def _create(options):
+    support = _ssh_support() if options.type == "ssh-key" else None
     vault_item.sync()
     folder_id = None
     if options.folder is not None:
@@ -54,6 +129,8 @@ def _create(options):
             f'a vault item named exactly "{options.name}" already exists'
         )
     item = _empty_item(options.name, options.type, folder_id)
+    if support is not None:
+        item["sshKey"] = _generate_ssh_key(support)
     if vault_item.create_item(item) != 0:
         raise vault_item.VaultItemError("bw create failed")
     vault_item.sync()
@@ -62,12 +139,19 @@ def _create(options):
         len(found) != 1
         or found[0].get("type") != item["type"]
         or found[0].get("folderId") != folder_id
+        or (
+            support is not None
+            and not _confirm_ssh_key(found[0].get("sshKey"), item["sshKey"], support)
+        )
     ):
         raise vault_item.VaultItemError("the created item could not be confirmed")
     detail = options.type
     if options.folder is not None:
         detail += f", folder {options.folder}"
     print(f'created "{options.name}" ({detail})')
+    if support is not None:
+        print(found[0]["sshKey"]["publicKey"])
+        print(found[0]["sshKey"]["keyFingerprint"])
 
 
 def main(argv=None):

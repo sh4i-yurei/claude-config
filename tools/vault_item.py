@@ -90,10 +90,12 @@ def create_item(item):
     _container_check()
     request = base64.b64encode(json.dumps(item).encode())
     try:
+        environment = _environment()
+        environment["BW_QUIET"] = "true"
         result = subprocess.run(
             ["bw", "create", "item"],
             input=request,
-            env=_environment(),
+            env=environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
