@@ -37,7 +37,13 @@
     "enabled": true,
     "allowUnsandboxedCommands": false,
     "network": {
-      "allowedDomains": ["129.212.184.103:22"]
+      "allowedDomains": [
+        "129.212.184.103:22",
+        "hub.tail4cf2f3.ts.net:2222",
+        "vaultserv.tail4cf2f3.ts.net:2222",
+        "control.tail4cf2f3.ts.net:2222",
+        "engineserv.tail4cf2f3.ts.net:2222"
+      ]
     }
   }
 }
