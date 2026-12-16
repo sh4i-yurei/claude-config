@@ -1,4 +1,4 @@
-"""D1-D19: the meter reads the logged weekly percentage."""
+"""D1-D20: the meter reads the logged weekly percentage."""
 
 import datetime as dt
 import importlib.util
@@ -9,6 +9,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -399,6 +400,27 @@ def test_d18_daily_row_only_in_fourteen_utc_hour(meter, capsys, now):
 def test_d19_smallest_current_reset_even_when_larger_is_first(meter, capsys):
     write([row(5, "2026-12-16T13:00:00Z", 1798020000)] + base())
     assert invoke(meter, capsys)[:2] == (0, REPORT)
+
+
+def test_d20_stale_log_time_in_utc_whatever_the_local_zone(meter, capsys):
+    rows = [row(80, "2026-12-21T10:00:00Z"), row(90, "2026-12-21T14:00:00Z")]
+    write(rows, "2026-12-21T14:30Z", 960)
+    saved = os.environ.get("TZ")
+    os.environ["TZ"] = "America/Chicago"
+    time.tzset()
+    try:
+        assert time.localtime(0).tm_hour == 18
+        code, output, _ = invoke(meter, capsys, "2026-12-21T14:30Z")
+    finally:
+        if saved is None:
+            del os.environ["TZ"]
+        else:
+            os.environ["TZ"] = saved
+        time.tzset()
+    assert code == 0
+    assert output.splitlines()[1] == (
+        "no live reading: the weekly log last changed 2026-12-21T14:14Z"
+    )
 
 
 def test_logged_line_parser_keeps_utc_time_and_rejects_bad_time(monkeypatch):
