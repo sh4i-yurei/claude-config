@@ -281,6 +281,9 @@ class VaultItemCreateTests(unittest.TestCase):
         script = (
             "import builtins, runpy, sys\n"
             f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+            "from pathlib import Path\n"
+            "import vault_item\n"
+            f"vault_item.CONTAINER_MARKER = Path({str(self.marker)!r})\n"
             "original = builtins.__import__\n"
             "def blocked(name, *args, **kwargs):\n"
             "    if name == 'cryptography' or name.startswith('cryptography.'):\n"
