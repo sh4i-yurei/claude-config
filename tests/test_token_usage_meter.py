@@ -262,6 +262,7 @@ def test_d10_tiny_and_zero(meter, capsys, amount):
     code, output, _ = invoke(meter, capsys)
     assert code == 0 and "won't run out this week at its average rate" in output
     assert f"used {amount:g}%" in output
+    assert "won't run out this week at its average rate" in output.splitlines()
 
 
 def test_d11_full_use(meter, capsys):
@@ -322,6 +323,13 @@ def test_d14_bad_args_exit_two(meter):
     assert calls == []
 
 
+def test_bad_time_reports_its_argument(meter, capsys):
+    with pytest.raises(SystemExit) as exc:
+        meter.main(["--now", "yesterday"])
+    assert exc.value.code == 2
+    assert "not an ISO 8601 date or date and time" in capsys.readouterr().err
+
+
 def test_d15_logger_output_used(meter, capsys, monkeypatch):
     name = "tools.token-usage.weekly_log"
     spec = importlib.util.spec_from_file_location(name, LOG_SCRIPT)
@@ -375,3 +383,120 @@ def test_d17_docs_and_unit():
         "Description=Report the week's real Claude usage to Operator (Token baseline decision 17)"
         in unit
     )
+
+
+def test_logged_line_parser_keeps_utc_time_and_rejects_bad_time(monkeypatch):
+    name = "tools.token-usage.weekly_log"
+    spec = importlib.util.spec_from_file_location(name, LOG_SCRIPT)
+    logger = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, logger)
+    spec.loader.exec_module(logger)
+    assert logger.log_line(row(9, "2026-12-16T13:00:00Z")) == (
+        R,
+        9,
+        dt.datetime(2026, 12, 16, 13, tzinfo=dt.timezone.utc),
+    )
+    assert logger.log_line(row(9, "wrong")) == (R, 9, None)
+    assert logger.log_line(row(9, None)) == (R, 9, None)
+
+
+def test_bad_line_before_good_line_does_not_end_scan(meter, capsys):
+    write([b"not json"] + base())
+    assert invoke(meter, capsys)[1] == REPORT
+
+
+def test_line_at_now_counts_and_equal_highest_keeps_first_time(meter, capsys):
+    write(
+        [
+            row(9, "2026-12-16T13:00:00Z"),
+            row(9, "2026-12-16T14:00:00Z"),
+            row(9, "2026-12-16T14:30:00Z"),
+        ]
+    )
+    assert "used 9% at 2026-12-16T13:00Z" in invoke(meter, capsys)[1]
+    write([row(9, "2026-12-16T13:00:00Z"), row(10, "2026-12-16T14:30:00Z")])
+    assert "used 10% at 2026-12-16T14:30Z" in invoke(meter, capsys)[1]
+
+
+def test_reset_boundaries_exclude_now_and_include_seven_days(meter, capsys):
+    now_reset = int(dt.datetime.fromisoformat(NOW.replace("Z", "+00:00")).timestamp())
+    write([row(99, "2026-12-16T13:00:00Z", now_reset)] + base())
+    assert "used 9% at 2026-12-16T13:00Z" in invoke(meter, capsys)[1]
+    write([row(1, "2026-12-15T17:00:00Z")], "2026-12-15T17:00Z")
+    assert (
+        "used 1% at 2026-12-15T17:00Z" in invoke(meter, capsys, "2026-12-15T17:00Z")[1]
+    )
+
+
+def test_stale_after_900_seconds(meter, capsys):
+    write(base(), age=901)
+    assert "no live reading: the weekly log last changed" in invoke(meter, capsys)[1]
+
+
+def test_previous_line_uses_exact_pace_and_equality_is_not_over(meter, capsys):
+    write([row(11.05, "2026-12-16T11:00:00Z"), row(13, "2026-12-16T14:00:00Z")])
+    assert "crossed its line" not in invoke(meter, capsys)[1]
+    write(
+        [row(100 / 7, "2026-12-16T16:00:00Z"), row(17, "2026-12-16T19:00:00Z")],
+        "2026-12-16T20:00Z",
+    )
+    assert (
+        "crossed its line since 2026-12-16T17:00Z"
+        in invoke(meter, capsys, "2026-12-16T20:00Z")[1]
+    )
+
+
+def test_current_at_pace_does_not_cross_or_run_out(meter, capsys):
+    write([row(50, "2026-12-19T04:00:00Z")], "2026-12-19T05:00Z")
+    output = invoke(meter, capsys, "2026-12-19T05:00Z")[1]
+    assert "used 50%" in output
+    assert "won't run out this week at its average rate" in output.splitlines()
+    assert "crossed its line" not in output
+
+
+def test_prior_above_85_does_not_cross_again(meter, capsys):
+    write(
+        [row(86, "2026-12-21T10:00:00Z"), row(90, "2026-12-21T14:00:00Z")],
+        "2026-12-21T14:30Z",
+    )
+    assert "crossed 85%" not in invoke(meter, capsys, "2026-12-21T14:30Z")[1]
+
+
+def test_urgent_row_nudges(meter, capsys):
+    write(
+        [row(80, "2026-12-21T10:00:00Z"), row(86, "2026-12-21T14:00:00Z")],
+        "2026-12-21T14:30Z",
+    )
+    calls, run = recorder((0, 0))
+    invoke(meter, capsys, "2026-12-21T14:30Z", True, run)
+    assert len(calls) == 2 and calls[0][-1] != "--no-nudge"
+
+
+def test_post_uses_default_runner_when_not_injected(meter, capsys, monkeypatch):
+    write([row(10, "2026-12-16T11:00:00Z"), row(13, "2026-12-16T14:00:00Z")])
+    calls, run = recorder((0, 0))
+    monkeypatch.setattr(subprocess, "run", run)
+    assert invoke(meter, capsys, post=True)[0] == 0
+    assert len(calls) == 2
+
+
+def test_default_now_uses_utc_clock(meter, capsys, monkeypatch):
+    write(base())
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 16, 14, 30, tzinfo=tz)
+
+    monkeypatch.setattr(meter, "datetime", Clock)
+    assert meter.main([]) == 0
+    assert capsys.readouterr().out == REPORT
+
+
+def test_help_names_the_meter_and_options(meter, capsys):
+    with pytest.raises(SystemExit) as exc:
+        meter.main(["--help"])
+    assert exc.value.code == 0
+    output = capsys.readouterr().out
+    assert "usage: meter.py [-h] [--now WHEN] [--post]" in output
+    assert "Report the current Claude usage week from the weekly log" in output
