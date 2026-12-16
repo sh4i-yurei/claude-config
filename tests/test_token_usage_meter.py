@@ -1,4 +1,4 @@
-"""D1-D17: the meter reads the logged weekly percentage."""
+"""D1-D19: the meter reads the logged weekly percentage."""
 
 import datetime as dt
 import importlib.util
@@ -383,6 +383,22 @@ def test_d17_docs_and_unit():
         "Description=Report the week's real Claude usage to Operator (Token baseline decision 17)"
         in unit
     )
+
+
+@pytest.mark.parametrize("now", ["2026-12-16T15:30Z", "2026-12-16T23:30Z"])
+def test_d18_daily_row_only_in_fourteen_utc_hour(meter, capsys, now):
+    write(base(), now=now)
+    calls, run = recorder()
+    code, output, error = invoke(meter, capsys, now, post=True, run=run)
+    assert code == 0 and error == ""
+    assert "used 9% at 2026-12-16T13:00Z" in output
+    assert "crossed " not in output
+    assert calls == []
+
+
+def test_d19_smallest_current_reset_even_when_larger_is_first(meter, capsys):
+    write([row(5, "2026-12-16T13:00:00Z", 1798020000)] + base())
+    assert invoke(meter, capsys)[:2] == (0, REPORT)
 
 
 def test_logged_line_parser_keeps_utc_time_and_rejects_bad_time(monkeypatch):
