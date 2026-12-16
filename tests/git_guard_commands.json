@@ -523,6 +523,7 @@
   {"name": "bw create item refused", "cwd": "feature", "claude": "deny", "codex": "deny", "command": "bw create item e30="},
   {"name": "vault-item-create basic", "cwd": "feature", "claude": "allow", "codex": "allow", "command": "vault-item-create \"x\""},
   {"name": "vault-item-create note folder", "cwd": "feature", "claude": "allow", "codex": "allow", "command": "vault-item-create x --type note --folder Infra"},
+  {"name": "vault-item-create ssh key", "cwd": "feature", "claude": "allow", "codex": "allow", "command": "vault-item-create \"diagnosis ed25519\" --type ssh-key"},
   {"name": "rtk sudo push main", "cwd": "feature", "claude": "deny", "codex": "deny", "command": "rtk sudo git push origin main"},
   {"name": "rtk pipeline task shell push main", "cwd": "feature", "claude": "deny", "codex": "deny", "command": "rtk mytask --question q -- sh -c 'git push origin main'"},
   {"name": "rtk nested push main", "cwd": "feature", "claude": "deny", "codex": "deny", "command": "rtk rtk git push origin main"},

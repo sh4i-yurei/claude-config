@@ -706,10 +706,12 @@
   reason: os.chmod sets the folder to 0700 right after os.makedirs creates it, so the mode makedirs was given never shows.
 - mutant: hooks.writing-style-gate.x_append_record__mutmut_15
   reason: os.chmod sets the folder to 0700 right after os.makedirs creates it, so the mode makedirs was given never shows.
-- mutant: tools.vault_item_create.x__parser__mutmut_28
-  reason: argparse falls back to the upper-cased option name FOLDER when the metavar is None, so the help text and every parse result are identical.
 - mutant: tools.vault_item_create.x__parser__mutmut_30
+  reason: argparse falls back to the upper-cased option name FOLDER when the metavar is None, so the help text and every parse result are identical.
+- mutant: tools.vault_item_create.x__parser__mutmut_32
   reason: Dropping the metavar argument gives argparse's default, the upper-cased option name FOLDER, so the help text and every parse result are identical.
+- mutant: tools.vault_item_create.x__generate_ssh_key__mutmut_26
+  reason: rstrip("XX=XX") strips X as well as =, but a SHA-256 digest's base64 has 43 characters and one =, and the 43rd carries 4 digest bits and 2 zero bits, so its alphabet index is a multiple of 4 and it is never X (index 23); the fingerprint is identical.
 - mutant: hooks.git-guard.x_rig_seat_problem__mutmut_13
   reason: os.environ.get with a None default returns None for an unset variable, and None and the empty string are both falsy, so the guard takes the same no-session-name branch and gives the same reply.
 - mutant: hooks.git-guard.x_rig_seat_problem__mutmut_15
