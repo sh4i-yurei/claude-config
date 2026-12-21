@@ -1,5 +1,7 @@
 [Unit]
 Description=Report the week's real Claude usage to Operator (Token baseline decision 17)
+Requires=dev-container.service
+After=dev-container.service
 
 [Service]
 Type=oneshot
