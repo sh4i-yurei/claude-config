@@ -71,7 +71,10 @@ With `--post`, a crossing of the pace line posts a routine row to Operator, and 
 posts an urgent row. A run during the 14:00 UTC hour also posts a daily report without a nudge.
 When the log is older than 15 minutes, the report says `no live reading` and no alert is posted.
 
-From the repository root, install the user timer by hand:
+The meter never starts the dev container itself. token-meter.service requires workflow-engine's
+`dev-container.service` and runs after it, so install and enable that unit first, as
+workflow-engine's own instructions say. Then, from the repository root, install the user timer by
+hand:
 
 ```bash
 cp tools/token-usage/systemd/token-meter.service tools/token-usage/systemd/token-meter.timer ~/.config/systemd/user/
@@ -85,6 +88,13 @@ systemctl --user enable --now token-meter.timer
 - A crossing can be missed if the log is stale as usage crosses a mark and goes live more than
   three hours later. The earlier reading is then already over the mark, so no alert is posted;
   the daily row's `no live reading` is the only sign while the log remains stale.
+- Before posting, the meter asks podman whether the dev container is running. A run made while
+  the container is down posts nothing: it prints the report, says `dev container isn't running:
+  not posting` with the reason, and exits 1.
+- Nothing reaches Operator when the meter refuses. Posting needs the container anyway, so the
+  unit goes failed and the report is only in the journal.
+- The check and the posts aren't atomic. If the container stops in the moment between the check
+  and a later row, that row's `distrobox enter dev` can still start it.
 
 ## Limits
 - The characters-per-token rates were fitted on 2026-10-01 against Opus 5 and Codex's tokenizers.

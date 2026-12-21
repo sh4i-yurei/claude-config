@@ -57,7 +57,36 @@ def _highest_at(readings, moment):
     return highest
 
 
+PODMAN = ["/usr/bin/podman", "container", "inspect", "--format", "{{.State.Running}}", "dev"]
+
+
+def _not_running(run):
+    """Return why the dev container isn't running, or None when it is."""
+    try:
+        result = run(PODMAN, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return str(error)
+    if result.returncode != 0:
+        return f"podman exited {result.returncode}"
+    answer = result.stdout.strip()
+    if not answer:
+        return "podman printed nothing"
+    if answer != "true":
+        return f"podman says {answer}"
+    return None
+
+
 def _post(rows, body, run):
+    if not rows:
+        return 0
+    if run is None:
+        run = subprocess.run
+    # Posting goes through distrobox, which starts a stopped container, so
+    # ask podman first and post nothing unless the container is already up.
+    reason = _not_running(run)
+    if reason is not None:
+        print(f"dev container isn't running: not posting ({reason})", file=sys.stderr)
+        return 1
     status = 0
     for priority, summary, daily in rows:
         command = [
@@ -72,7 +101,7 @@ def _post(rows, body, run):
         ]
         if daily:
             command.append("--no-nudge")
-        result = (run if run is not None else subprocess.run)(command)
+        result = run(command)
         if result.returncode != 0:
             print(f"rig queue create exited {result.returncode}", file=sys.stderr)
             status = 1

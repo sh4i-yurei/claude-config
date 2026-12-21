@@ -1,5 +1,9 @@
-"""D1-D20: the meter reads the logged weekly percentage."""
+"""D1-D20: the meter reads the logged weekly percentage.
 
+U1, P1-P8 and R1: the meter waits for the dev container and never starts it.
+"""
+
+import configparser
 import datetime as dt
 import importlib.util
 import io
@@ -45,6 +49,16 @@ PREFIX = [
     "--priority",
 ]
 TAGS = "project:token-baseline-and-quick-wins,item:E,token-meter"
+PODMAN = [
+    "/usr/bin/podman",
+    "container",
+    "inspect",
+    "--format",
+    "{{.State.Running}}",
+    "dev",
+]
+UP = (0, "true\n")
+REFUSED = "dev container isn't running: not posting"
 
 
 @pytest.fixture(autouse=True)
@@ -95,14 +109,67 @@ def invoke(meter, capsys, now=NOW, post=False, run=None):
     return code, output.out, output.err
 
 
-def recorder(codes=(0,)):
-    calls = []
+class Recorder:
+    """Answer each call in turn: an exception is raised, a (code, stdout)
+    pair or a bare return code is returned. Each call's command is kept in
+    calls and its keyword arguments in options."""
 
-    def run(command):
-        calls.append(command)
-        return type("Result", (), {"returncode": codes[len(calls) - 1]})()
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+        self.options = []
 
-    return calls, run
+    def __call__(self, command, **kwargs):
+        if len(self.calls) == len(self.answers):
+            pytest.fail(f"unexpected call {command}")
+        self.calls.append(command)
+        self.options.append(kwargs)
+        answer = self.answers[len(self.calls) - 1]
+        if isinstance(answer, BaseException):
+            raise answer
+        code, stdout = answer if isinstance(answer, tuple) else (answer, "")
+        return type("Result", (), {"returncode": code, "stdout": stdout})()
+
+
+def recorder(answers=(UP, 0)):
+    run = Recorder(answers)
+    return run.calls, run
+
+
+def posts(calls):
+    """The posting calls, after checking that podman was asked first."""
+    assert calls[0] == PODMAN
+    return calls[1:]
+
+
+def d7_log():
+    write([row(10, "2026-12-16T11:00:00Z"), row(13, "2026-12-16T14:00:00Z")])
+
+
+def d13_commands(body):
+    return [
+        PREFIX
+        + [
+            "routine",
+            "--tags",
+            TAGS,
+            "--summary",
+            "Claude week over its line: 13% used, line 12.8%",
+            "--body",
+            body,
+        ],
+        PREFIX
+        + [
+            "routine",
+            "--tags",
+            TAGS,
+            "--summary",
+            "Claude week report: 13% used, line 12.8%",
+            "--body",
+            body,
+            "--no-nudge",
+        ],
+    ]
 
 
 def test_d1_exact_report(meter, capsys):
@@ -158,10 +225,10 @@ def test_d4_no_reading_daily_only(meter, capsys, kind):
         else f"no reading for this week in {target}\n"
     )
     assert (code, output) == (0, expected)
-    assert len(calls) == 1 and calls[0][-1] == "--no-nudge"
+    sent = posts(calls)
+    assert len(sent) == 1 and sent[0][-1] == "--no-nudge"
     assert (
-        calls[0][calls[0].index("--summary") + 1]
-        == "Claude week report: no live reading"
+        sent[0][sent[0].index("--summary") + 1] == "Claude week report: no live reading"
     )
     calls, run = recorder(())
     invoke(meter, capsys, "2026-12-16T13:30Z", True, run)
@@ -178,15 +245,17 @@ def test_d5_stale_and_exact_boundary(meter, capsys):
         "week 2026-12-15T17:00Z to 2026-12-22T17:00Z, now 2026-12-21T14:30Z, 84.2% gone\n"
         "no live reading: the weekly log last changed 2026-12-21T14:14Z\n"
     )
+    sent = posts(calls)
     assert (
-        len(calls) == 1
-        and calls[0][calls[0].index("--summary") + 1]
+        len(sent) == 1
+        and sent[0][sent[0].index("--summary") + 1]
         == "Claude week report: no live reading"
     )
     write(rows, "2026-12-21T14:30Z", 900)
-    calls, run = recorder((0, 0))
+    calls, run = recorder((UP, 0, 0))
     assert invoke(meter, capsys, "2026-12-21T14:30Z", True, run)[0] == 0
-    assert calls[0][calls[0].index("--priority") + 1] == "urgent"
+    sent = posts(calls)
+    assert sent[0][sent[0].index("--priority") + 1] == "urgent"
 
 
 @pytest.mark.parametrize("setting", ["folder", "unset", "empty"])
@@ -205,23 +274,24 @@ def test_d6_log_path(meter, capsys, monkeypatch, tmp_path, setting):
 
 
 def test_d7_line_cross_and_daily(meter, capsys):
-    write([row(10, "2026-12-16T11:00:00Z"), row(13, "2026-12-16T14:00:00Z")])
-    calls, run = recorder((0, 0))
+    d7_log()
+    calls, run = recorder((UP, 0, 0))
     output = invoke(meter, capsys, post=True, run=run)[1]
     assert "used 13% at 2026-12-16T14:00Z, line 12.8%" in output
     assert "runs out 2026-12-22T14:23Z at this week's average rate" in output
     assert "crossed its line since 2026-12-16T11:30Z" in output
+    sent = posts(calls)
     assert [
-        (c[c.index("--priority") + 1], c[c.index("--summary") + 1]) for c in calls
+        (c[c.index("--priority") + 1], c[c.index("--summary") + 1]) for c in sent
     ] == [
         ("routine", "Claude week over its line: 13% used, line 12.8%"),
         ("routine", "Claude week report: 13% used, line 12.8%"),
     ]
-    assert calls[0][-1] != "--no-nudge" and calls[1][-1] == "--no-nudge"
+    assert sent[0][-1] != "--no-nudge" and sent[1][-1] == "--no-nudge"
     write([row(12, "2026-12-16T11:00:00Z"), row(13, "2026-12-16T14:00:00Z")])
     calls, run = recorder()
     assert "crossed its line" not in invoke(meter, capsys, post=True, run=run)[1]
-    assert len(calls) == 1
+    assert len(posts(calls)) == 1
 
 
 @pytest.mark.parametrize("first,count", [(85, 1), (80, 2)])
@@ -230,18 +300,19 @@ def test_d8_mark_cross_one_urgent(meter, capsys, first, count):
         [row(first, "2026-12-21T10:00:00Z"), row(86, "2026-12-21T14:00:00Z")],
         "2026-12-21T14:30Z",
     )
-    calls, run = recorder((0, 0))
+    calls, run = recorder((UP, 0, 0))
     output = invoke(meter, capsys, "2026-12-21T14:30Z", True, run)[1]
     assert "used 86% at 2026-12-21T14:00Z, line 84.2%" in output
     assert "runs out 2026-12-22T13:32Z at this week's average rate" in output
     assert "crossed 85% of the week since 2026-12-21T11:30Z" in output
     assert output.count("crossed ") == count
-    assert len(calls) == 2 and calls[0][calls[0].index("--priority") + 1] == "urgent"
+    sent = posts(calls)
+    assert len(sent) == 2 and sent[0][sent[0].index("--priority") + 1] == "urgent"
     assert (
-        calls[0][calls[0].index("--summary") + 1]
+        sent[0][sent[0].index("--summary") + 1]
         == "Claude week past 85%: 86% used, line 84.2%"
     )
-    assert calls[1][-1] == "--no-nudge"
+    assert sent[1][-1] == "--no-nudge"
     write([row(85, "2026-12-21T14:00:00Z")], "2026-12-21T14:30Z")
     assert "crossed 85%" not in invoke(meter, capsys, "2026-12-21T14:30Z")[1]
 
@@ -275,41 +346,23 @@ def test_d11_full_use(meter, capsys):
 
 
 def test_d12_failed_posts_all_tried(meter, capsys):
-    write([row(10, "2026-12-16T11:00:00Z"), row(13, "2026-12-16T14:00:00Z")])
-    calls, run = recorder((1, 1))
+    d7_log()
+    calls, run = recorder((UP, 1, 1))
     code, _, err = invoke(meter, capsys, post=True, run=run)
-    assert code == 1 and len(calls) == 2 and err.count("rig queue create exited 1") == 2
-    calls, run = recorder((0, 0))
+    assert (
+        code == 1
+        and len(posts(calls)) == 2
+        and err.count("rig queue create exited 1") == 2
+    )
+    calls, run = recorder((UP, 0, 0))
     assert invoke(meter, capsys, post=True, run=run)[0] == 0
 
 
 def test_d13_exact_command_and_no_post(meter, capsys):
-    write([row(10, "2026-12-16T11:00:00Z"), row(13, "2026-12-16T14:00:00Z")])
-    calls, run = recorder((0, 0))
+    d7_log()
+    calls, run = recorder((UP, 0, 0))
     _, output, _ = invoke(meter, capsys, post=True, run=run)
-    assert calls == [
-        PREFIX
-        + [
-            "routine",
-            "--tags",
-            TAGS,
-            "--summary",
-            "Claude week over its line: 13% used, line 12.8%",
-            "--body",
-            output.rstrip("\n"),
-        ],
-        PREFIX
-        + [
-            "routine",
-            "--tags",
-            TAGS,
-            "--summary",
-            "Claude week report: 13% used, line 12.8%",
-            "--body",
-            output.rstrip("\n"),
-            "--no-nudge",
-        ],
-    ]
+    assert posts(calls) == d13_commands(output.rstrip("\n"))
     calls, run = recorder(())
     invoke(meter, capsys, run=run)
     assert calls == []
@@ -505,17 +558,18 @@ def test_urgent_row_nudges(meter, capsys):
         [row(80, "2026-12-21T10:00:00Z"), row(86, "2026-12-21T14:00:00Z")],
         "2026-12-21T14:30Z",
     )
-    calls, run = recorder((0, 0))
+    calls, run = recorder((UP, 0, 0))
     invoke(meter, capsys, "2026-12-21T14:30Z", True, run)
-    assert len(calls) == 2 and calls[0][-1] != "--no-nudge"
+    sent = posts(calls)
+    assert len(sent) == 2 and sent[0][-1] != "--no-nudge"
 
 
 def test_post_uses_default_runner_when_not_injected(meter, capsys, monkeypatch):
-    write([row(10, "2026-12-16T11:00:00Z"), row(13, "2026-12-16T14:00:00Z")])
-    calls, run = recorder((0, 0))
+    d7_log()
+    calls, run = recorder((UP, 0, 0))
     monkeypatch.setattr(subprocess, "run", run)
     assert invoke(meter, capsys, post=True)[0] == 0
-    assert len(calls) == 2
+    assert len(posts(calls)) == 2
 
 
 def test_default_now_uses_utc_clock(meter, capsys, monkeypatch):
@@ -538,3 +592,120 @@ def test_help_names_the_meter_and_options(meter, capsys):
     output = capsys.readouterr().out
     assert "usage: meter.py [-h] [--now WHEN] [--post]" in output
     assert "Report the current Claude usage week from the weekly log" in output
+
+
+class UnitFile(configparser.ConfigParser):
+    """systemd keys are case-sensitive, so keep their case."""
+
+    def optionxform(self, optionstr):
+        return optionstr
+
+
+def test_u1_unit_waits_for_dev_container():
+    unit = UnitFile(interpolation=None, strict=False)
+    unit.read(SCRIPT.parent / "systemd/token-meter.service")
+    assert unit["Unit"]["Requires"] == "dev-container.service"
+    assert unit["Unit"]["After"] == "dev-container.service"
+    assert "Requires" not in unit["Service"] and "After" not in unit["Service"]
+    assert unit["Service"]["Type"] == "oneshot"
+    assert unit["Service"]["TimeoutStartSec"] == "15min"
+    assert unit["Service"]["ExecStart"] == (
+        "/usr/bin/python3 %h/Documents/claude-config/tools/token-usage/meter.py --post"
+    )
+
+
+def test_p1_podman_asked_first_then_rows_posted(meter, capsys):
+    d7_log()
+    calls, run = recorder((UP, 0, 0))
+    code, output, err = invoke(meter, capsys, post=True, run=run)
+    assert calls[0] == PODMAN
+    assert run.options[0] == {"capture_output": True, "text": True, "timeout": 30}
+    assert calls[1:] == d13_commands(output.rstrip("\n"))
+    assert run.options[1:] == [{}, {}]
+    assert (code, err) == (0, "")
+
+
+def refused(meter, capsys, answer):
+    d7_log()
+    calls, run = recorder((answer,))
+    code, output, err = invoke(meter, capsys, post=True, run=run)
+    assert calls == [PODMAN]
+    assert output == invoke(meter, capsys)[1]
+    assert output.startswith("week 2026-12-15T17:00Z to 2026-12-22T17:00Z")
+    assert code == 1
+    return err
+
+
+def test_p2_stopped_container_posts_nothing(meter, capsys):
+    err = refused(meter, capsys, (0, "false\n"))
+    assert err == f"{REFUSED} (podman says false)\n"
+
+
+@pytest.mark.parametrize(
+    "answer,reason",
+    [((125, ""), "podman exited 125"), ((0, ""), "podman printed nothing")],
+)
+def test_p3_podman_error_or_silence_posts_nothing(meter, capsys, answer, reason):
+    assert refused(meter, capsys, answer) == f"{REFUSED} ({reason})\n"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        FileNotFoundError(2, "No such file or directory", "/usr/bin/podman"),
+        subprocess.TimeoutExpired(cmd=PODMAN, timeout=30),
+    ],
+    ids=["p4-missing", "p4b-timeout"],
+)
+def test_p4_podman_missing_or_hung_posts_nothing(meter, capsys, error):
+    assert refused(meter, capsys, error) == f"{REFUSED} ({error})\n"
+
+
+def test_p5_nothing_to_post_runs_no_command(meter, capsys):
+    write(base(), now="2026-12-16T15:30Z")
+    calls, run = recorder(())
+    assert invoke(meter, capsys, "2026-12-16T15:30Z", True, run)[0] == 0
+    assert calls == []
+    d7_log()
+    assert invoke(meter, capsys, run=run)[0] == 0
+    assert calls == []
+
+
+def test_p6_failed_rows_all_tried_behind_the_check(meter, capsys):
+    d7_log()
+    calls, run = recorder((UP, 1, 1))
+    code, _, err = invoke(meter, capsys, post=True, run=run)
+    assert len(posts(calls)) == 2
+    assert err == "rig queue create exited 1\n" * 2
+    assert code == 1
+
+
+def test_p7_only_exact_true_counts(meter, capsys):
+    d7_log()
+    calls, run = recorder(((0, "  true  \n"), 0, 0))
+    assert invoke(meter, capsys, post=True, run=run)[0] == 0
+    assert len(posts(calls)) == 2
+    for stdout in ("True", "true running"):
+        err = refused(meter, capsys, (0, stdout + "\n"))
+        assert err == f"{REFUSED} (podman says {stdout})\n"
+
+
+def test_p8_return_code_wins_over_stdout(meter, capsys):
+    assert refused(meter, capsys, (1, "true\n")) == f"{REFUSED} (podman exited 1)\n"
+
+
+def test_r1_docs_name_the_container_rule():
+    readme = (SCRIPT.parent / "README.md").read_text()
+    section = readme[readme.index("## The weekly meter") : readme.index("## Limits")]
+    assert section.index("dev-container.service") < section.index(
+        "cp tools/token-usage/systemd/token-meter.service"
+    )
+    assert all(s in section for s in ("not posting", "failed", "atomic"))
+    architecture = (ROOT / "ARCHITECTURE.md").read_text()
+    cells = next(
+        line.split("|")
+        for line in architecture.splitlines()
+        if line.startswith("|") and "tools/token-usage/meter.py" in line.split("|")[1]
+    )
+    assert "isn't running" in cells[4]
+    assert "dev container" in cells[5]
