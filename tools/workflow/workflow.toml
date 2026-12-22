@@ -1,5 +1,5 @@
 owners = ["sh4i-yurei"]
-exceptions = ["sh4i-yurei/second-brain"]
+exceptions = ["sh4i-yurei/second-brain", "sh4i-yurei/openrig"]
 
 [bot]
 login = "sh4iyureibot-cpu"
