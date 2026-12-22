@@ -916,7 +916,7 @@ class LoadUpstreamConfig(TestCase):
 
     def test_author_is_required_and_has_name_and_email(self):
         self.replace(
-            'author = "Mark Thompson <232996764+sh4i-yurei@users.noreply.github.com>"\n',
+            'author = "sh4i-yurei <232996764+sh4i-yurei@users.noreply.github.com>"\n',
             "",
         )
         self.refused("workflow.toml: invalid upstream author")
@@ -931,7 +931,7 @@ class LoadUpstreamConfig(TestCase):
             with self.subTest(bad=bad):
                 self.path.write_text(
                     configured.replace(
-                        'author = "Mark Thompson <232996764+sh4i-yurei@users.noreply.github.com>"',
+                        'author = "sh4i-yurei <232996764+sh4i-yurei@users.noreply.github.com>"',
                         bad,
                     )
                 )

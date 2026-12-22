@@ -1,16 +1,32 @@
 """The upstream check reads the objects a push would publish."""
 
+from contextlib import chdir, redirect_stderr, redirect_stdout
+import io
 import os
 from pathlib import Path
 import subprocess
+import sys
+from unittest import mock
 
 import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "tools/workflow/issue.py"
-HOOKS = ROOT / "tools/workflow/upstream-hooks"
-AUTHOR = "Mark Thompson <232996764+sh4i-yurei@users.noreply.github.com>"
+WORKFLOW = ROOT / "tools/workflow"
+sys.path.insert(0, str(WORKFLOW))
+sys.path.insert(0, str(ROOT))
+import tools.workflow.issue as issue_tool
+
+HOOKS = WORKFLOW / "upstream-hooks"
+AUTHOR = "sh4i-yurei <232996764+sh4i-yurei@users.noreply.github.com>"
+
+# The hook starts issue.py under the system Python, which has no mutmut, and a
+# mutated copy of issue.py imports it. mutmut sometimes sets the variable to an
+# empty string, so its presence decides.
+runs_the_hook = pytest.mark.skipif(
+    "MUTANT_UNDER_TEST" in os.environ,
+    reason="a mutated issue.py can't run under the hook's system Python",
+)
 
 
 def git(where, *args, input=None, env=None, check=True):
@@ -50,18 +66,52 @@ def commit(repo, message, *, author=AUTHOR):
     return git(repo, "rev-parse", "--short=7", "HEAD").stdout.decode().strip()
 
 
-def check(repo, *args, input=None):
-    return subprocess.run(
-        ["/usr/bin/python3", str(TOOL), "check-upstream", *args],
-        cwd=repo,
-        input=input,
-        capture_output=True,
+def result(repo, *args, input=b""):
+    stdin = io.TextIOWrapper(io.BytesIO(input), encoding="utf-8")
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with (
+        chdir(repo),
+        mock.patch.object(sys, "stdin", stdin),
+        redirect_stdout(stdout),
+        redirect_stderr(stderr),
+    ):
+        try:
+            code = issue_tool.main(["check-upstream", *args])
+        except SystemExit as stop:
+            code = stop.code
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+def pre_push(repo, *lines):
+    return result(
+        repo,
+        "--base",
+        "upstream/main",
+        "--pre-push",
+        input=b"".join(line + b"\n" for line in lines),
     )
 
 
-def result(repo, *args, input=None):
-    run = check(repo, *args, input=input)
-    return run.returncode, run.stdout.decode(), run.stderr.decode()
+def head(repo):
+    return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def write_commit(repo, raw):
+    """Store a commit object git itself would refuse to write."""
+    return (
+        git(
+            repo,
+            "hash-object",
+            "-t",
+            "commit",
+            "-w",
+            "--literally",
+            "--stdin",
+            input=raw,
+        )
+        .stdout.decode()
+        .strip()
+    )
 
 
 def range_check(repo, *args):
@@ -202,9 +252,9 @@ def test_c6_names_and_attribution_never_exempt(repo):
 def test_c7_identity(repo, changed):
     env = dict(os.environ)
     env.update(
-        GIT_AUTHOR_NAME="Mark Thompson",
+        GIT_AUTHOR_NAME="sh4i-yurei",
         GIT_AUTHOR_EMAIL="232996764+sh4i-yurei@users.noreply.github.com",
-        GIT_COMMITTER_NAME="Mark Thompson",
+        GIT_COMMITTER_NAME="sh4i-yurei",
         GIT_COMMITTER_EMAIL="232996764+sh4i-yurei@users.noreply.github.com",
     )
     env[f"GIT_{changed.upper()}_NAME"] = "Someone"
@@ -346,7 +396,7 @@ def test_c8_merge_refused(repo):
     git(
         repo,
         "-c",
-        "user.name=Mark Thompson",
+        "user.name=sh4i-yurei",
         "-c",
         "user.email=232996764+sh4i-yurei@users.noreply.github.com",
         "merge",
@@ -366,6 +416,7 @@ def test_c8_merge_refused(repo):
     )
 
 
+@runs_the_hook
 def test_c13_hook_push_and_c20_tag(repo, tmp_path):
     remote = tmp_path / "remote.git"
     git(tmp_path, "init", "--bare", "-q", str(remote))
@@ -393,7 +444,7 @@ def test_c13_hook_push_and_c20_tag(repo, tmp_path):
     git(
         repo,
         "-c",
-        "user.name=Mark Thompson",
+        "user.name=sh4i-yurei",
         "-c",
         "user.email=232996764+sh4i-yurei@users.noreply.github.com",
         "tag",
@@ -413,6 +464,7 @@ def test_c13_hook_push_and_c20_tag(repo, tmp_path):
     )
 
 
+@runs_the_hook
 def test_c13b_linked_worktree_hook(repo, tmp_path):
     remote = tmp_path / "remote.git"
     linked = tmp_path / "linked"
@@ -468,6 +520,23 @@ def test_c19_whole_token_exemption(repo):
     assert range_check(repo) == (1, failed(lines, 2, added=True), "")
 
 
+def test_match_wider_than_a_token_is_never_exempt(repo):
+    git(repo, "switch", "-q", "main")
+    (repo / "base.txt").write_text("My Files/a\n")
+    commit(repo, "same text in the base")
+    git(repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    git(repo, "switch", "-q", "-c", "spaced")
+    (repo / "src/a.ts").write_text("My Files/a\n")
+    sha = commit(repo, "same text again")
+    rules = {**issue_tool.load_upstream(), "private_paths": ["My Files/"]}
+    with mock.patch.object(issue_tool, "load_upstream", return_value=rules):
+        assert range_check(repo) == (
+            1,
+            failed([f'{sha} src/a.ts:1 has a private path: "My Files/"'], added=True),
+            "",
+        )
+
+
 def test_c20_blob_is_exit_two(repo):
     blob = (
         git(repo, "hash-object", "-w", "--stdin", input=b"clean")
@@ -510,20 +579,7 @@ def test_c21_commit_headers(repo, extra, expected):
         + extra
         + b"\nx\n"
     )
-    object_id = (
-        git(
-            repo,
-            "hash-object",
-            "-t",
-            "commit",
-            "-w",
-            "--literally",
-            "--stdin",
-            input=raw,
-        )
-        .stdout.decode()
-        .strip()
-    )
+    object_id = write_commit(repo, raw)
     sha = git(repo, "rev-parse", "--short=7", object_id).stdout.decode().strip()
     assert result(
         repo,
@@ -625,3 +681,171 @@ def test_c27_duplicate_commit_on_two_refs(repo):
         "--pre-push",
         input=(line("a") + line("b")).encode(),
     ) == (1, failed(lines, 3, added=True), "")
+
+
+def test_pre_push_branch_deletion_and_tag(repo):
+    commit(repo, "clean")
+    sha = head(repo)
+    zero = b"0" * 40
+    assert pre_push(repo, b"refs/heads/work " + sha + b" refs/heads/work " + zero) == (
+        0,
+        "upstream check passed: 1 commits, 0 text files\n",
+        "",
+    )
+    assert pre_push(
+        repo,
+        b"(delete) " + zero + b" refs/heads/gone " + sha,
+        b"refs/heads/work " + sha + b" refs/heads/work " + zero,
+    ) == (0, "upstream check passed: 1 commits, 0 text files\n", "")
+    assert pre_push(
+        repo,
+        b"refs/tags/v1 " + sha + b" refs/tags/v1 " + zero,
+        b"refs/heads/work " + sha + b" refs/heads/sh4i_yurei-fix " + zero,
+    ) == (
+        1,
+        failed(
+            [
+                "refs/tags/v1 is not a branch; only branches are pushed upstream",
+                'branch has a private path: "sh4i_yurei"',
+            ],
+            2,
+        ),
+        "",
+    )
+
+
+def test_pre_push_ignores_the_repository_git_names_in_a_hook(
+    repo, tmp_path, monkeypatch
+):
+    linked = tmp_path / "linked"
+    git(repo, "worktree", "add", "-q", "-b", "linked", str(linked), "work")
+    (linked / "src/a.ts").write_text('p = "/home/someone"\n')
+    sha = commit(linked, "leak")
+    line = b"refs/heads/linked " + head(linked) + b" refs/heads/linked " + b"0" * 40
+    # git accepts a work tree whose parent exists, so the parent is missing too.
+    missing = str(tmp_path / "missing/repo")
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX"):
+        monkeypatch.setenv(name, missing)
+    # git accepts a missing index file, so this one is damaged instead.
+    damaged = tmp_path / "index"
+    damaged.write_text("not an index " * 20)
+    monkeypatch.setenv("GIT_INDEX_FILE", str(damaged))
+    assert pre_push(linked, line) == (
+        1,
+        failed([f'{sha} src/a.ts:1 has a private path: "/home/"'], added=True),
+        "",
+    )
+
+
+def test_unexpected_exception_is_exit_two(repo):
+    assert pre_push(repo, b"refs/heads/work \xff refs/heads/work " + b"0" * 40) == (
+        2,
+        "",
+        (
+            "check-upstream: internal error: UnicodeDecodeError: 'ascii' codec can't "
+            "decode byte 0xff in position 0: ordinal not in range(128)\n"
+        ),
+    )
+
+
+def test_context_lines_keep_the_line_number(repo, monkeypatch):
+    git(repo, "switch", "-q", "main")
+    (repo / "src/a.ts").write_text("one\ntwo\nthree\n")
+    commit(repo, "three lines")
+    git(repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    git(repo, "switch", "-q", "-c", "context")
+    (repo / "src/a.ts").write_text("one\ntwo\nthree\ncd /home/someone\n")
+    sha = commit(repo, "fourth line")
+    # git lets this variable override -U0, so the patch carries context lines.
+    monkeypatch.setenv("GIT_DIFF_OPTS", "--unified=3")
+    assert range_check(repo) == (
+        1,
+        failed([f'{sha} src/a.ts:4 has a private path: "/home/"'], added=True),
+        "",
+    )
+
+
+def test_type_change_is_exit_two(repo):
+    (repo / "src/poll.ts").unlink()
+    (repo / "src/poll.ts").symlink_to("target")
+    sha = commit(repo, "file becomes a link")
+    assert range_check(repo) == (
+        2,
+        "",
+        f"{sha}: diff sections don't match the file list\n",
+    )
+
+
+def test_unreadable_file_list_is_exit_two(repo, tmp_path, monkeypatch):
+    sha = commit(repo, "clean")
+    real = git(repo, "--exec-path").stdout.decode().strip() + "/git"
+    stand_in = tmp_path / "bin"
+    stand_in.mkdir()
+    (stand_in / "git").write_text(
+        "#!/bin/bash\n"
+        'if [[ $1 == diff-tree && " $* " == *" --raw "* ]]; then\n'
+        "  printf ':100644 100644 a b X\\0src/a.ts\\0'\n"
+        "  exit\n"
+        "fi\n"
+        f'exec {real} "$@"\n'
+    )
+    (stand_in / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stand_in}:{os.environ['PATH']}")
+    assert range_check(repo) == (2, "", f"{sha}: invalid raw diff entry\n")
+
+
+def test_commit_without_a_message_separator_is_exit_two(repo):
+    tree = git(repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+    person = AUTHOR.encode() + b" 1 +0000\n"
+    object_id = write_commit(
+        repo,
+        b"tree " + tree + b"\nauthor " + person + b"committer " + person,
+    )
+    sha = git(repo, "rev-parse", "--short=7", object_id).stdout.decode().strip()
+    assert result(repo, "--base", "upstream/main", "--range", object_id) == (
+        2,
+        "",
+        f"{sha}: commit has no message separator\n",
+    )
+
+
+@pytest.mark.parametrize(
+    "extra, message, problems",
+    [
+        (b"encoding UTF-8\n", b"clean\n", []),
+        (b"", b"bad \xff\n", ["message is not valid UTF-8"]),
+        (
+            b"encoding UTF-8\nencoding UTF-8\n",
+            b"clean\n",
+            ["must have at most one encoding header"],
+        ),
+    ],
+)
+def test_message_encoding(repo, extra, message, problems):
+    tree = git(repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+    person = AUTHOR.encode() + b" 1 +0000\n"
+    object_id = write_commit(
+        repo,
+        b"tree "
+        + tree
+        + b"\nparent "
+        + head(repo)
+        + b"\nauthor "
+        + person
+        + b"committer "
+        + person
+        + extra
+        + b"\n"
+        + message,
+    )
+    sha = git(repo, "rev-parse", "--short=7", object_id).stdout.decode().strip()
+    expected = (
+        (1, failed([f"{sha} {problem}" for problem in problems]), "")
+        if problems
+        else (0, "upstream check passed: 1 commits, 0 text files\n", "")
+    )
+    revisions = f"upstream/main..{object_id}"
+    assert (
+        result(repo, "--base", "upstream/main", "--range", revisions, "--ref", "work")
+        == expected
+    )

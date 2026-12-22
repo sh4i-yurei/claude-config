@@ -342,13 +342,13 @@ clone, set its local commit identity to the `[upstream].author` value in
 checkout:
 
 ```bash
-git config --local user.name 'Mark Thompson'
+git config --local user.name 'sh4i-yurei'
 git config --local user.email '232996764+sh4i-yurei@users.noreply.github.com'
 git config --local core.hooksPath "$HOME/Documents/claude-config/tools/workflow/upstream-hooks"
 ```
 
-The owner updates the local name and `[upstream].author` together if the author decision
-changes. The hook checks branch pushes and refuses tags and other refs. It runs the live
+The local name differs from the global Git identity on purpose, because upstream commits carry
+the handle. The hook checks branch pushes and refuses tags and other refs. It runs the live
 checkout's command, so install it only after that checkout contains `check-upstream`.
 
 ## Filing a build's review leftovers from its final round
