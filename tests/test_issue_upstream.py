@@ -428,6 +428,7 @@ class IssueUpstream(TestCase):
         self.gh_state = {}
         self.save()
         cases = [
+            ("Bind 127.0.0.1:7433 or 0.0.0.0.", None),
             ("Mark asked for this.", 'a personal name: "Mark"'),
             (
                 "See workflow-upkeep-rules@tooling.",
@@ -454,7 +455,10 @@ class IssueUpstream(TestCase):
         for addition, problem in cases:
             with self.subTest(addition=addition):
                 code, output = self.run_upstream(body=BODY + addition)
-                self.assertEqual((code, output), (2, f"body has {problem}\n"))
+                if problem is None:
+                    self.assertEqual(code, 0, output)
+                else:
+                    self.assertEqual((code, output), (2, f"body has {problem}\n"))
         self.assertEqual(
             self.run_upstream(
                 body=BODY
@@ -909,6 +913,29 @@ class LoadUpstreamConfig(TestCase):
 
     def test_valid_table_is_returned_exactly(self):
         self.assertEqual(self.load(), tomllib.loads(self.original)["upstream"])
+
+    def test_author_is_required_and_has_name_and_email(self):
+        self.replace(
+            'author = "Mark Thompson <232996764+sh4i-yurei@users.noreply.github.com>"\n',
+            "",
+        )
+        self.refused("workflow.toml: invalid upstream author")
+        configured = self.original
+        self.path.write_text(configured)
+        try:
+            result = self.load()
+        except package_config.ConfigError as error:
+            result = str(error)
+        self.assertEqual(result, tomllib.loads(configured)["upstream"])
+        for bad in ('author = ""', 'author = "Name"', 'author = "<a@example.com>"'):
+            with self.subTest(bad=bad):
+                self.path.write_text(
+                    configured.replace(
+                        'author = "Mark Thompson <232996764+sh4i-yurei@users.noreply.github.com>"',
+                        bad,
+                    )
+                )
+                self.refused("workflow.toml: invalid upstream author")
 
     def test_missing_table_is_refused(self):
         start = self.original.index("[upstream]")

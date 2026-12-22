@@ -6,6 +6,7 @@ login = "sh4iyureibot-cpu"
 
 [upstream]
 approver = "main-lead@hq"
+author = "Mark Thompson <232996764+sh4i-yurei@users.noreply.github.com>"
 personal_names = ["Mark"]
 rigs = ["hq", "kernel", "tooling", "workflow-engine", "platform", "operations"]
 words = ["main-lead"]

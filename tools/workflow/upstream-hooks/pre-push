@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/python3 "$(dirname "$0")/../issue.py" check-upstream --base upstream/main --pre-push
