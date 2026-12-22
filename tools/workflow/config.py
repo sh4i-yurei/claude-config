@@ -144,6 +144,7 @@ def load_upstream():
     table = _read("workflow.toml").get("upstream")
     fields = {
         "approver",
+        "author",
         "personal_names",
         "rigs",
         "words",
@@ -152,11 +153,19 @@ def load_upstream():
         "hostnames",
         "secret_patterns",
     }
-    if not isinstance(table, dict) or set(table) != fields:
+    if not isinstance(table, dict):
+        raise ConfigError("workflow.toml: missing or invalid upstream table")
+    if "author" not in table:
+        raise ConfigError("workflow.toml: invalid upstream author")
+    if set(table) != fields:
         raise ConfigError("workflow.toml: missing or invalid upstream table")
     if not isinstance(table["approver"], str) or not table["approver"]:
         raise ConfigError("workflow.toml: invalid upstream approver")
-    for key in fields - {"approver"}:
+    if not isinstance(table["author"], str) or not re.fullmatch(
+        r"[^<>\s][^<>]* <[^<>\s@]+@[^<>\s@]+>", table["author"]
+    ):
+        raise ConfigError("workflow.toml: invalid upstream author")
+    for key in fields - {"approver", "author"}:
         if not isinstance(table[key], list) or not all(
             isinstance(item, str) and item for item in table[key]
         ):

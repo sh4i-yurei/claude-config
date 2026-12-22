@@ -6,9 +6,11 @@ from contextlib import redirect_stdout
 import io
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tomllib
 from urllib.parse import urlencode, quote
 
@@ -1181,63 +1183,417 @@ def search_issues(query):
         page += 1
 
 
-def text_problems(field, value, rules):
-    if not isinstance(value, str):
-        return []
+TOKEN = re.compile(r"""[^\s"'`<>()\[\]{},;]+""")
+ADDRESS = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+
+
+def _upstream_match_details(value, rules):
     checks = [
         (
             "a personal name",
             [
-                re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", value)
-                for name in rules["personal_names"]
+                (r"(?<!\w)" + re.escape(x) + r"(?!\w)", 0)
+                for x in rules["personal_names"]
             ],
         ),
         (
             "a seat address",
             [
-                re.search(
-                    r"(?<![\w.-])[\w.-]+@" + re.escape(rig_name) + r"(?![\w-])",
-                    value,
-                    re.I,
-                )
-                for rig_name in rules["rigs"]
+                (r"(?<![\w.-])[\w.-]+@" + re.escape(x) + r"(?![\w-])", re.I)
+                for x in rules["rigs"]
             ]
-            + [
-                re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", value, re.I)
-                for word in rules["words"]
-            ],
+            + [(r"(?<!\w)" + re.escape(x) + r"(?!\w)", re.I) for x in rules["words"]],
         ),
-        (
-            "an attribution line",
-            [re.search(re.escape(item), value, re.I) for item in rules["attribution"]],
-        ),
-        (
-            "a secret",
-            [re.search(pattern, value) for pattern in rules["secret_patterns"]],
-        ),
-        (
-            "a private path",
-            [re.search(re.escape(item), value) for item in rules["private_paths"]],
-        ),
-        (
-            "a hostname",
-            [re.search(re.escape(item), value, re.I) for item in rules["hostnames"]],
-        ),
+        ("an attribution line", [(re.escape(x), re.I) for x in rules["attribution"]]),
+        ("a secret", [(x, 0) for x in rules["secret_patterns"]]),
+        ("a private path", [(re.escape(x), 0) for x in rules["private_paths"]]),
+        ("a hostname", [(re.escape(x), re.I) for x in rules["hostnames"]]),
     ]
-    problems = []
-    for name, matches in checks:
-        match = next((match for match in matches if match), None)
-        if match:
-            problems.append(f'{field} has {name}: "{match.group()}"')
-    for match in re.finditer(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)", value):
+    found = []
+    for kind_order, (kind, patterns) in enumerate(checks):
+        for pattern_order, (pattern, flags) in enumerate(patterns):
+            for match in re.finditer(pattern, value, flags):
+                found.append(
+                    (kind_order, pattern_order, match.start(), kind, match.group())
+                )
+    for match in ADDRESS.finditer(value):
         try:
             address = ipaddress.ip_address(match.group())
         except ValueError:
             continue
-        if address.is_private or address in ipaddress.ip_network("100.64.0.0/10"):
-            problems.append(f'{field} has a private address: "{match.group()}"')
-            break
-    return problems
+        if (
+            address.is_private or address in ipaddress.ip_network("100.64.0.0/10")
+        ) and not (address.is_loopback or address.is_unspecified):
+            found.append((6, 0, match.start(), "a private address", match.group()))
+    return found
+
+
+def upstream_matches(value, rules):
+    """Return every refused-text match in display order."""
+    return [
+        (kind, match, start)
+        for _, _, start, kind, match in sorted(
+            _upstream_match_details(value, rules), key=lambda x: (x[2], x[0], x[1])
+        )
+    ]
+
+
+def text_problems(field, value, rules):
+    if not isinstance(value, str):
+        return []
+    first = {}
+    for kind_order, pattern_order, start, kind, match in _upstream_match_details(
+        value, rules
+    ):
+        key = (pattern_order, start) if kind_order < 6 else (start, 0)
+        if kind_order not in first or key < first[kind_order][0]:
+            first[kind_order] = (key, kind, match)
+    return [
+        f'{field} has {first[index][1]}: "{first[index][2]}"' for index in sorted(first)
+    ]
+
+
+def _git_bytes(*args, input=None, allow_no_match=False):
+    env = os.environ.copy()
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"):
+        env.pop(name, None)
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    run = subprocess.run(["git", *args], input=input, capture_output=True, env=env)
+    if run.returncode and not (allow_no_match and run.returncode == 1):
+        detail = run.stderr.decode("utf-8", "backslashreplace").strip().split("\n")[0]
+        raise IssueError(detail or f"git {' '.join(args)} exited {run.returncode}")
+    return run.stdout
+
+
+def _git_lines(*args):
+    return [part for part in _git_bytes(*args).split(b"\n") if part]
+
+
+def _path(raw):
+    return raw.decode("utf-8", "backslashreplace")
+
+
+def _raw_entries(sha):
+    data = _git_bytes(
+        "diff-tree", "-r", "-z", "-M", "--raw", "--no-commit-id", "--root", sha
+    ).split(b"\0")
+    entries = []
+    index = 0
+    while index < len(data) and data[index]:
+        header = data[index]
+        status = header.rsplit(b" ", 1)[-1][:1]
+        if not header.startswith(b":") or status not in (
+            b"A",
+            b"C",
+            b"R",
+            b"M",
+            b"D",
+            b"T",
+        ):
+            raise IssueError(f"{sha}: invalid raw diff entry")
+        old = data[index + 1]
+        if status in (b"R", b"C"):
+            new = data[index + 2]
+            index += 3
+        else:
+            new = old
+            index += 2
+        entries.append((status, new))
+    return entries
+
+
+def _binary_entries(sha):
+    data = _git_bytes(
+        "diff-tree", "-r", "-z", "-M", "--numstat", "--no-commit-id", "--root", sha
+    ).split(b"\0")
+    binary = []
+    index = 0
+    while index < len(data) and data[index]:
+        first = data[index]
+        binary.append(first.startswith(b"-\t-\t"))
+        index += 3 if first.endswith(b"\t") else 1
+    return binary
+
+
+def _patch_sections(sha):
+    data = _git_bytes(
+        "diff-tree",
+        "-r",
+        "-p",
+        "-U0",
+        "-M",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-relative",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--no-commit-id",
+        "--root",
+        sha,
+    )
+    sections = []
+    for line in data.split(b"\n"):
+        if line.startswith(b"diff --git "):
+            sections.append([])
+        if sections:
+            sections[-1].append(line)
+    return sections
+
+
+def _commit_parts(sha, base, out):
+    raw = _git_bytes("cat-file", "commit", sha)
+    if b"\n\n" not in raw:
+        raise IssueError(f"{sha}: commit has no message separator")
+    header, message = raw.split(b"\n\n", 1)
+    fields = {}
+    for line in header.split(b"\n"):
+        if line.startswith(b" "):
+            continue
+        name, _, value = line.partition(b" ")
+        key = _path(name)
+        fields.setdefault(key, []).append(value)
+        if key not in ("tree", "parent", "author", "committer", "encoding"):
+            out.append(f"{sha} has a header the check doesn't read: {key}")
+    for key in ("tree", "author", "committer", "encoding"):
+        count = len(fields.get(key, []))
+        if (key == "encoding" and count > 1) or (key != "encoding" and count != 1):
+            quantity = "at most one" if key == "encoding" else "exactly one"
+            out.append(f"{sha} must have {quantity} {key} header")
+    merge = len(fields.get("parent", [])) > 1
+    if merge:
+        out.append(f"{sha} is a merge commit; rebase onto {base} instead")
+    encodings = fields.get("encoding", [])
+    bad_encoding = False
+    for value in encodings:
+        if value.lower() != b"utf-8":
+            out.append(f"{sha} has encoding {_path(value)}; only UTF-8 can be checked")
+            bad_encoding = True
+    return fields, message, merge, bad_encoding
+
+
+def _identity_value(value):
+    raw = re.sub(rb" [0-9]+ [+-][0-9]{4}$", b"", value)
+    return raw.decode("utf-8", "backslashreplace")
+
+
+def _base_has_token(token, base, cache):
+    if token not in cache:
+        lines = _git_bytes(
+            "grep",
+            "--no-line-number",
+            "--no-column",
+            "--no-color",
+            "-h",
+            "-F",
+            "-I",
+            "-e",
+            token,
+            base,
+            "--",
+            allow_no_match=True,
+        )
+        cache[token] = any(
+            token
+            in (
+                item.group()
+                for item in TOKEN.finditer(line.decode("utf-8", "backslashreplace"))
+            )
+            for line in lines.split(b"\n")
+        )
+    return cache[token]
+
+
+def _line_findings(where, value, rules, out, *, base=None, cache=None):
+    refused = 0
+    added_refusal = False
+    tokens = list(TOKEN.finditer(value)) if base is not None else []
+    for kind, match, start in upstream_matches(value, rules):
+        exempt = False
+        if base is not None and kind in (
+            "a seat address",
+            "a private path",
+            "a hostname",
+            "a private address",
+        ):
+            for token in tokens:
+                if token.start() <= start and start + len(match) <= token.end():
+                    exempt = _base_has_token(token.group(), base, cache)
+                    break
+        prefix = f"exempt (in {base}): " if exempt else ""
+        out.append(f'{prefix}{where} has {kind}: "{match}"')
+        if not exempt:
+            refused += 1
+            added_refusal = base is not None
+    return refused, added_refusal
+
+
+def _check_commit(object_id, base, rules, out, cache):
+    sha = _git_bytes("rev-parse", "--short=7", object_id).decode().strip()
+    before = len(out)
+    fields, message, merge, bad_encoding = _commit_parts(sha, base, out)
+    refused = len(out) - before
+    identity_refused = False
+    for key in ("author", "committer"):
+        for value in fields.get(key, []) if len(fields.get(key, [])) == 1 else []:
+            actual = _identity_value(value)
+            if actual != rules["author"]:
+                out.append(f'{sha} {key} is "{actual}", not "{rules["author"]}"')
+                refused += 1
+                identity_refused = True
+    if not bad_encoding:
+        try:
+            decoded = message.decode("utf-8")
+        except UnicodeDecodeError:
+            out.append(f"{sha} message is not valid UTF-8")
+            refused += 1
+        else:
+            for number, line in enumerate(decoded.split("\n"), 1):
+                count, _ = _line_findings(f"{sha} message:{number}", line, rules, out)
+                refused += count
+    added_refusal = False
+    if not merge:
+        entries = _raw_entries(sha)
+        binary = _binary_entries(sha)
+        sections = _patch_sections(sha)
+        if len(sections) != len(entries) or len(binary) != len(entries):
+            raise IssueError(f"{sha}: diff sections don't match the file list")
+        for (status, raw_path), is_binary, section in zip(entries, binary, sections):
+            path = _path(raw_path)
+            if status in (b"A", b"C", b"R"):
+                try:
+                    raw_path.decode("utf-8")
+                except UnicodeDecodeError:
+                    out.append(f"{sha} path {path} is not valid UTF-8")
+                    refused += 1
+                else:
+                    count, _ = _line_findings(f"{sha} path {path}", path, rules, out)
+                    refused += count
+            if is_binary:
+                out.append(f"{sha} {path} is binary and can't be checked")
+                refused += 1
+            line_no = None
+            for line in section:
+                hunk = re.match(rb"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+                if hunk:
+                    line_no = int(hunk.group(1))
+                elif line_no is not None:
+                    if line.startswith(b"+"):
+                        try:
+                            value = line[1:].decode("utf-8")
+                        except UnicodeDecodeError:
+                            out.append(f"{sha} {path}:{line_no} is not valid UTF-8")
+                            refused += 1
+                        else:
+                            count, refused_here = _line_findings(
+                                f"{sha} {path}:{line_no}",
+                                value,
+                                rules,
+                                out,
+                                base=base,
+                                cache=cache,
+                            )
+                            refused += count
+                            added_refusal |= refused_here
+                        line_no += 1
+                    elif line.startswith(b" "):
+                        line_no += 1
+    return refused, identity_refused, added_refusal
+
+
+def check_upstream(arguments):
+    try:
+        rules = load_upstream()
+        out = []
+        problems = 0
+        identities = 0
+        added_refusal = False
+        seen = set()
+        cache = {}
+        refs = []
+        if arguments.range:
+            refs.append((arguments.range, arguments.ref))
+        if arguments.pre_push:
+            for line in sys.stdin.buffer.read().split(b"\n"):
+                if not line:
+                    continue
+                parts = line.split()
+                if len(parts) != 4:
+                    raise IssueError("check-upstream: invalid pre-push line")
+                local_ref, local_sha, remote_ref, _ = parts
+                if set(local_sha) == {48}:
+                    continue
+                remote = remote_ref.decode("utf-8", "backslashreplace")
+                if not remote.startswith("refs/heads/"):
+                    out.append(
+                        f"{remote} is not a branch; only branches are pushed upstream"
+                    )
+                    problems += 1
+                    continue
+                object_id = local_sha.decode("ascii")
+                if _git_bytes("cat-file", "-t", object_id).strip() != b"commit":
+                    raise IssueError(f"{object_id} is not a commit")
+                refs.append(
+                    (f"{arguments.base}..{object_id}", remote[len("refs/heads/") :])
+                )
+        for revision, branch in refs:
+            for object_id in _git_lines("rev-list", "--reverse", revision):
+                if object_id in seen:
+                    continue
+                seen.add(object_id)
+                count, identity, added = _check_commit(
+                    object_id.decode("ascii"), arguments.base, rules, out, cache
+                )
+                problems += count
+                identities += identity
+                added_refusal |= added
+            if branch is None:
+                branch = (
+                    _git_bytes(
+                        "symbolic-ref", "--short", "-q", "HEAD", allow_no_match=True
+                    )
+                    .decode()
+                    .strip()
+                )
+            if branch:
+                count, _ = _line_findings("branch", branch, rules, out)
+                problems += count
+        for file in arguments.text:
+            try:
+                value = Path(file).read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as error:
+                raise IssueError(f"{file}: {error}") from error
+            for number, line in enumerate(value.split("\n"), 1):
+                count, _ = _line_findings(f"{file}:{number}", line, rules, out)
+                problems += count
+        if problems:
+            if seen and identities > len(seen) / 2:
+                out.append(
+                    f"hint: most commits have another identity; is {arguments.base} fetched and the branch rebased onto it?"
+                )
+            if added_refusal:
+                out.append(
+                    f"hint: an added line passes only with values the rules allow or whole tokens already in {arguments.base}"
+                )
+            out.append(
+                f"upstream check failed: {problems} problems in {len(seen)} commits"
+            )
+            print("\n".join(out))
+            return 1
+        out.append(
+            f"upstream check passed: {len(seen)} commits, {len(arguments.text)} text files"
+        )
+        print("\n".join(out))
+        return 0
+    except (IssueError, ConfigError) as error:
+        print(error, file=sys.stderr)
+        return 2
+    except Exception as error:
+        print(
+            f"check-upstream: internal error: {type(error).__name__}: {error}",
+            file=sys.stderr,
+        )
+        return 2
 
 
 def upstream_data(data, dry_run):
@@ -1453,6 +1809,15 @@ def main(argv=None):
     )
     upstream_parser.add_argument("file")
     upstream_parser.add_argument("--dry-run", action="store_true")
+    check_parser = commands.add_parser(
+        "check-upstream", help="check text before publishing upstream"
+    )
+    check_parser.add_argument("--base")
+    modes = check_parser.add_mutually_exclusive_group()
+    modes.add_argument("--range")
+    modes.add_argument("--pre-push", action="store_true")
+    check_parser.add_argument("--ref")
+    check_parser.add_argument("--text", action="append", default=[])
     debt_parser = commands.add_parser(
         "debt", help="file a build's review leftovers from its final round"
     )
@@ -1479,6 +1844,12 @@ def main(argv=None):
         help="an open blocker whose card is in Proposed beside this one; needs --check",
     )
     arguments = parser.parse_args(argv)
+    if arguments.command == "check-upstream":
+        if not (arguments.range or arguments.pre_push or arguments.text):
+            check_parser.error("one of --range, --pre-push or --text is required")
+        if (arguments.range or arguments.pre_push) and not arguments.base:
+            check_parser.error("--base is required with --range or --pre-push")
+        return check_upstream(arguments)
     try:
         if arguments.command == "upstream":
             return upstream_data(read_input(arguments.file), arguments.dry_run)

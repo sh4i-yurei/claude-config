@@ -316,6 +316,41 @@ are checked against the `[upstream]` text rules before any write. If a later ste
 command prints the links it created and the failed step; keep those links when resolving the
 failure, rather than filing the same upstream issue again.
 
+### Checking text before an upstream push or post
+
+In the `dev` shell, run `check-upstream` from the fork clone before pushing. `--base` is the
+upstream branch from which the work was cut. The command reads every commit in the range,
+including each commit's message, identity, new paths, and added lines. It also checks the
+branch name. A draft pull request or comment can be checked with `--text`; that form works
+outside a Git repository.
+
+```bash
+/usr/bin/python3 "$HOME/Documents/claude-config/tools/workflow/issue.py" check-upstream --base upstream/main --range upstream/main..HEAD
+/usr/bin/python3 "$HOME/Documents/claude-config/tools/workflow/issue.py" check-upstream --text draft.md
+```
+
+An added line may repeat a seat address, private path, hostname, or private address only when
+the whole token is already in the tree at `upstream/main`. The check prints each such finding
+as exempt. Names, secrets, attribution, commit messages, paths, branch names, and draft text
+have no exemption. Exit 0 means the checked input passed; exit 1 names refused content; exit
+2 means the check could not safely read or validate the input.
+
+The executable `tools/workflow/upstream-hooks/pre-push` runs the same check for every push
+from a clone that installs it. In the `dev` shell, with the working directory set to the fork
+clone, set its local commit identity to the `[upstream].author` value in
+`tools/workflow/workflow.toml`, then install the hook directory from the live `claude-config`
+checkout:
+
+```bash
+git config --local user.name 'sh4i-yurei'
+git config --local user.email '232996764+sh4i-yurei@users.noreply.github.com'
+git config --local core.hooksPath "$HOME/Documents/claude-config/tools/workflow/upstream-hooks"
+```
+
+The local name differs from the global Git identity on purpose, because upstream commits carry
+the handle. The hook checks branch pushes and refuses tags and other refs. It runs the live
+checkout's command, so install it only after that checkout contains `check-upstream`.
+
 ## Filing a build's review leftovers from its final round
 
 Run these commands in the `dev` shell from the repository root, after a review handoff has one
