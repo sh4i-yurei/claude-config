@@ -849,3 +849,424 @@ def test_message_encoding(repo, extra, message, problems):
         result(repo, "--base", "upstream/main", "--range", revisions, "--ref", "work")
         == expected
     )
+
+
+def on_base(repo, files):
+    """Publish files on the upstream base, then start a new branch from it."""
+    git(repo, "switch", "-q", "main")
+    for name, content in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_bytes(content)
+    commit(repo, "base files")
+    git(repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    git(repo, "switch", "-q", "-c", "topic")
+
+
+def commit_object(repo, *, author=AUTHOR.encode(), extra=b"", message=b"clean\n"):
+    """Store a commit on HEAD's tree whose raw bytes the caller chooses."""
+    object_id = write_commit(
+        repo,
+        b"tree "
+        + git(repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+        + b"\nparent "
+        + head(repo)
+        + b"\nauthor "
+        + author
+        + b" 1 +0000\ncommitter "
+        + AUTHOR.encode()
+        + b" 1 +0000\n"
+        + extra
+        + b"\n"
+        + message,
+    )
+    return git(repo, "rev-parse", "--short=7", object_id).stdout.decode().strip()
+
+
+def one_commit(repo, sha):
+    return result(
+        repo,
+        "--base",
+        "upstream/main",
+        "--range",
+        f"upstream/main..{sha}",
+        "--ref",
+        "work",
+    )
+
+
+def broken_git(tmp_path, monkeypatch, command, code, stderr):
+    """Put a git first on PATH that fails one command and passes the rest on."""
+    real = git(tmp_path, "--exec-path").stdout.decode().strip() + "/git"
+    folder = tmp_path / "broken"
+    folder.mkdir()
+    (folder / "stderr").write_bytes(stderr)
+    (folder / "git").write_text(
+        "#!/bin/bash\n"
+        f"if [[ $1 == {command} ]]; then\n"
+        f"  cat '{folder}/stderr' >&2\n"
+        f"  exit {code}\n"
+        "fi\n"
+        f'exec {real} "$@"\n'
+    )
+    (folder / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}:{os.environ['PATH']}")
+
+
+def test_grep_configuration_cannot_break_an_exemption(repo):
+    on_base(repo, {"base.txt": b"/home/user/project\n"})
+    for key in ("grep.lineNumber", "grep.column"):
+        git(repo, "config", key, "true")
+    git(repo, "config", "color.ui", "always")
+    (repo / "src/a.ts").write_text("cd /home/user/project\n")
+    sha = commit(repo, "same path")
+    assert range_check(repo) == (
+        0,
+        f'exempt (in upstream/main): {sha} src/a.ts:1 has a private path: "/home/"\n'
+        "upstream check passed: 1 commits, 0 text files\n",
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    "base, token",
+    [
+        # A pattern character in the token is plain text.
+        (b"/home/a*b\n", "/home/a*b"),
+        # A token that starts with a dash isn't an option.
+        (b"--dir=/home/user\n", "--dir=/home/user"),
+        # Bytes that aren't UTF-8 beside the token don't stop the check.
+        (b"\xff /home/user\n", "/home/user"),
+    ],
+)
+def test_unusual_base_tokens_are_exempt(repo, base, token):
+    on_base(repo, {"base.txt": base})
+    (repo / "src/a.ts").write_text(f"{token}\n")
+    sha = commit(repo, "same token")
+    assert range_check(repo) == (
+        0,
+        f'exempt (in upstream/main): {sha} src/a.ts:1 has a private path: "/home/"\n'
+        "upstream check passed: 1 commits, 0 text files\n",
+        "",
+    )
+
+
+def test_a_file_named_like_the_base_does_not_stop_the_exemption(repo):
+    on_base(repo, {"base.txt": b"/home/user\n"})
+    (repo / "upstream").mkdir()
+    (repo / "upstream/main").write_text("clean\n")
+    (repo / "src/a.ts").write_text("/home/user\n")
+    sha = commit(repo, "same name as the base")
+    assert range_check(repo) == (
+        0,
+        f'exempt (in upstream/main): {sha} src/a.ts:1 has a private path: "/home/"\n'
+        "upstream check passed: 1 commits, 0 text files\n",
+        "",
+    )
+
+
+def test_a_token_only_in_a_binary_base_file_is_not_exempt(repo):
+    # git grep would name the matching binary file, and that name is the token.
+    token = "upstream/main:Documents/a.bin"
+    on_base(repo, {"Documents/a.bin": b"\0" + token.encode() + b"\n"})
+    (repo / "src/a.ts").write_text(f"{token}\n")
+    sha = commit(repo, "name the binary file")
+    assert range_check(repo) == (
+        1,
+        failed([f'{sha} src/a.ts:1 has a private path: "Documents/"'], added=True),
+        "",
+    )
+
+
+def test_hostname_and_private_address_in_the_base_are_exempt(repo):
+    text = b"ssh vaultserv\nping 10.0.0.1\n"
+    on_base(repo, {"base.txt": text})
+    (repo / "src/a.ts").write_bytes(text)
+    sha = commit(repo, "same hosts")
+    assert range_check(repo) == (
+        0,
+        f'exempt (in upstream/main): {sha} src/a.ts:1 has a hostname: "vaultserv"\n'
+        f'exempt (in upstream/main): {sha} src/a.ts:2 has a private address: "10.0.0.1"\n'
+        "upstream check passed: 1 commits, 0 text files\n",
+        "",
+    )
+
+
+def test_two_kinds_at_one_place_are_listed_in_kind_order(repo):
+    sha = commit(repo, "First\n\nask vaultserv@operations")
+    assert range_check(repo) == (
+        1,
+        failed(
+            [
+                f'{sha} message:3 has a seat address: "vaultserv@operations"',
+                f'{sha} message:3 has a hostname: "vaultserv"',
+            ],
+            2,
+        ),
+        "",
+    )
+
+
+def test_root_commit_is_read(repo):
+    git(repo, "switch", "-q", "--orphan", "fresh")
+    (repo / "a.txt").write_text("/home/someone\n")
+    (repo / "b.png").write_bytes(b"\0binary")
+    sha = commit(repo, "root")
+    assert result(repo, "--base", "upstream/main", "--range", "HEAD") == (
+        1,
+        failed(
+            [
+                f'{sha} a.txt:1 has a private path: "/home/"',
+                f"{sha} b.png is binary and can't be checked",
+            ],
+            2,
+            added=True,
+        ),
+        "",
+    )
+
+
+def test_binary_file_beside_a_rename_is_named(repo):
+    on_base(repo, {"a.txt": b"one\ntwo\nthree\n", "m.png": b"\0old"})
+    git(repo, "mv", "a.txt", "z.txt")
+    (repo / "m.png").write_bytes(b"\0new")
+    sha = commit(repo, "rename and redraw")
+    assert range_check(repo) == (
+        1,
+        failed([f"{sha} m.png is binary and can't be checked"]),
+        "",
+    )
+
+
+def test_renamed_path_between_other_files_is_checked(repo):
+    on_base(repo, {"old.txt": b"one\ntwo\nthree\n"})
+    (repo / "a.txt").write_text("clean\n")
+    git(repo, "mv", "old.txt", "lockbox.txt")
+    (repo / "z.txt").write_text("/home/someone\n")
+    sha = commit(repo, "rename")
+    assert range_check(repo) == (
+        1,
+        failed(
+            [
+                f'{sha} path lockbox.txt has a private path: "lockbox"',
+                f'{sha} z.txt:1 has a private path: "/home/"',
+            ],
+            2,
+            added=True,
+        ),
+        "",
+    )
+
+
+def test_blank_line_setting_keeps_line_numbers_right(repo):
+    git(repo, "config", "diff.suppressBlankEmpty", "true")
+    on_base(repo, {"a.txt": b"one\n\nthree\n"})
+    (repo / "a.txt").write_text("one\n\nthree\n/home/someone\n")
+    sha = commit(repo, "fourth line")
+    assert range_check(repo) == (
+        1,
+        failed([f'{sha} a.txt:4 has a private path: "/home/"'], added=True),
+        "",
+    )
+
+
+def test_every_problem_in_one_commit_is_counted(repo):
+    (repo / "a.png").write_bytes(b"\0one")
+    (repo / "b.png").write_bytes(b"\0two")
+    (repo / "c.txt").write_bytes(b"\xff\n\xfe\n")
+    (repo / os.fsdecode(b"d\xff.txt")).write_text("clean\n")
+    (repo / "lockbox.txt").write_text("clean\n")
+    sha = commit(repo, "Thanks Mark", author="Someone <a@example.com>")
+    assert range_check(repo) == (
+        1,
+        failed(
+            [
+                f'{sha} author is "Someone <a@example.com>", not "{AUTHOR}"',
+                f'{sha} committer is "Someone <a@example.com>", not "{AUTHOR}"',
+                f'{sha} message:1 has a personal name: "Mark"',
+                f"{sha} a.png is binary and can't be checked",
+                f"{sha} b.png is binary and can't be checked",
+                f"{sha} c.txt:1 is not valid UTF-8",
+                f"{sha} c.txt:2 is not valid UTF-8",
+                f"{sha} path d\\xff.txt is not valid UTF-8",
+                f'{sha} path lockbox.txt has a private path: "lockbox"',
+            ],
+            9,
+            identity=True,
+        ),
+        "",
+    )
+
+
+def test_wrong_identity_and_unreadable_message_are_both_counted(repo):
+    sha = commit_object(
+        repo, author=b"Jos\xe9 <jose@example.com>", message=b"caf\xe9\n"
+    )
+    assert one_commit(repo, sha) == (
+        1,
+        failed(
+            [
+                f'{sha} author is "Jos\\xe9 <jose@example.com>", not "{AUTHOR}"',
+                f"{sha} message is not valid UTF-8",
+            ],
+            2,
+            identity=True,
+        ),
+        "",
+    )
+
+
+def test_message_in_another_encoding_is_refused_once(repo):
+    sha = commit_object(repo, extra=b"encoding ISO-8859-1\n", message=b"caf\xe9\n")
+    assert one_commit(repo, sha) == (
+        1,
+        failed([f"{sha} has encoding ISO-8859-1; only UTF-8 can be checked"]),
+        "",
+    )
+
+
+def test_headers_after_a_folded_header_are_read(repo):
+    sha = commit_object(repo, extra=b"gpgsig abc\n def\nx-note foo\n")
+    assert one_commit(repo, sha) == (
+        1,
+        failed(
+            [
+                f"{sha} has a header the check doesn't read: gpgsig",
+                f"{sha} has a header the check doesn't read: x-note",
+            ],
+            2,
+        ),
+        "",
+    )
+
+
+def test_added_line_hint_survives_a_clean_line_after_it(repo):
+    (repo / "src/a.ts").write_text("cd /home/someone\nclean\n")
+    sha = commit(repo, "two lines")
+    assert range_check(repo) == (
+        1,
+        failed([f'{sha} src/a.ts:1 has a private path: "/home/"'], added=True),
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    "stderr, message",
+    [
+        (b"", "git rev-list --reverse upstream/main..HEAD exited 1"),
+        (b"fatal: bad \xff name\nhint: look again\n", "fatal: bad \\xff name"),
+    ],
+)
+def test_failed_git_command_is_exit_two(repo, tmp_path, monkeypatch, stderr, message):
+    commit(repo, "clean")
+    broken_git(tmp_path, monkeypatch, "rev-list", 1, stderr)
+    assert range_check(repo) == (2, "", f"{message}\n")
+
+
+def test_failed_grep_is_exit_two(repo, tmp_path, monkeypatch):
+    (repo / "src/a.ts").write_text("cd /home/someone\n")
+    commit(repo, "path")
+    broken_git(tmp_path, monkeypatch, "grep", 128, b"fatal: grep broke\n")
+    assert range_check(repo) == (2, "", "fatal: grep broke\n")
+
+
+def test_current_branch_name_is_checked(repo):
+    git(repo, "switch", "-q", "-c", "sh4i_yurei-fix")
+    commit(repo, "clean")
+    assert range_check(repo) == (
+        1,
+        failed(['branch has a private path: "sh4i_yurei"']),
+        "",
+    )
+    # Only the branch's own name counts, not the refs/heads/ in front of it.
+    git(repo, "switch", "-q", "-c", "home/fix")
+    assert range_check(repo) == (
+        0,
+        "upstream check passed: 1 commits, 0 text files\n",
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    "wrong, right, hinted", [(1, 1, False), (2, 1, True)], ids=["half", "most"]
+)
+def test_identity_hint_needs_more_than_half(repo, wrong, right, hinted):
+    lines = []
+    for _ in range(wrong):
+        sha = commit(repo, "theirs", author="Someone <a@example.com>")
+        lines += [
+            f'{sha} {key} is "Someone <a@example.com>", not "{AUTHOR}"'
+            for key in ("author", "committer")
+        ]
+    for _ in range(right):
+        commit(repo, "ours")
+    assert range_check(repo) == (
+        1,
+        failed(lines, 2 * wrong, wrong + right, identity=hinted),
+        "",
+    )
+
+
+def test_pre_push_reads_every_line(repo):
+    commit(repo, "clean")
+    sha, zero = head(repo), b"0" * 40
+    assert pre_push(
+        repo,
+        b"",
+        b"refs/tags/v1 " + sha + b" refs/tags/v1 " + zero,
+        b"refs/tags/v2 " + sha + b" refs/tags/\xff " + zero,
+    ) == (
+        1,
+        failed(
+            [
+                "refs/tags/v1 is not a branch; only branches are pushed upstream",
+                "refs/tags/\\xff is not a branch; only branches are pushed upstream",
+            ],
+            2,
+            0,
+        ),
+        "",
+    )
+
+
+def test_pre_push_reads_new_commits_after_shared_ones(repo):
+    commit(repo, "shared")
+    first = head(repo)
+    (repo / "src/a.ts").write_text("cd /home/someone\n")
+    sha = commit(repo, "leak")
+    zero = b"0" * 40
+    assert pre_push(
+        repo,
+        b"refs/heads/a " + first + b" refs/heads/a " + zero,
+        b"refs/heads/b " + head(repo) + b" refs/heads/b " + zero,
+    ) == (
+        1,
+        failed(
+            [f'{sha} src/a.ts:1 has a private path: "/home/"'], commits=2, added=True
+        ),
+        "",
+    )
+
+
+def test_pre_push_input_errors_say_what_is_wrong(repo):
+    assert pre_push(repo, b"bad line") == (
+        2,
+        "",
+        "check-upstream: invalid pre-push line\n",
+    )
+    blob = git(repo, "hash-object", "-w", "--stdin", input=b"clean").stdout.strip()
+    line = b"refs/heads/work " + blob + b" refs/heads/work " + b"0" * 40
+    assert pre_push(repo, line) == (2, "", f"{blob.decode()} is not a commit\n")
+
+
+@pytest.mark.parametrize(
+    "args, message",
+    [
+        ((), "one of --range, --pre-push or --text is required"),
+        (("--range", "HEAD"), "--base is required with --range or --pre-push"),
+        (("--pre-push",), "--base is required with --range or --pre-push"),
+    ],
+)
+def test_usage_errors_name_the_missing_option(repo, args, message):
+    code, out, err = result(repo, *args)
+    assert (code, out) == (2, "")
+    assert err.endswith(f" error: {message}\n")

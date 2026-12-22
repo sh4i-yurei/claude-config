@@ -728,3 +728,117 @@
   reason: The reader returns a reset only with at least one timestamped reading at or before now, so current is present exactly when reset is present. Or and and give the same branch here.
 - mutant: tools.token-usage.meter.x_main__mutmut_53
   reason: False and None are both false in the only later use of live, which chooses the daily summary.
+- mutant: tools.workflow.issue.x__base_has_token__mutmut_54
+  reason: UTF-8 and utf-8 are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x__base_has_token__mutmut_57
+  reason: A token never contains whitespace, so splitting the output at other whitespace, or not at all, finds the same tokens.
+- mutant: tools.workflow.issue.x__base_has_token__mutmut_58
+  reason: A token never contains whitespace, so splitting the output at other whitespace, or not at all, finds the same tokens.
+- mutant: tools.workflow.issue.x__binary_entries__mutmut_12
+  reason: --numstat makes git diff-tree recurse by itself, so the output is the same without -r.
+- mutant: tools.workflow.issue.x__binary_entries__mutmut_38
+  reason: git ends every record with a NUL, so the last item is empty and stops the loop before the index can pass the end.
+- mutant: tools.workflow.issue.x__check_commit__mutmut_31
+  reason: The default is used only when the header is missing, and then the condition on the same line has already chosen the empty list.
+- mutant: tools.workflow.issue.x__check_commit__mutmut_33
+  reason: The default is used only when the header is missing, and then the condition on the same line has already chosen the empty list.
+- mutant: tools.workflow.issue.x__check_commit__mutmut_53
+  reason: UTF-8 and utf-8 are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x__check_commit__mutmut_106
+  reason: UTF-8 and utf-8 are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x__check_commit__mutmut_144
+  reason: UTF-8 and utf-8 are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x__check_commit__mutmut_100
+  reason: git diff-tree reports a copy only with -C, --find-copies-harder or -B, and the check passes only -M, so no entry has the status C.
+- mutant: tools.workflow.issue.x__check_commit__mutmut_101
+  reason: git diff-tree reports a copy only with -C, --find-copies-harder or -B, and the check passes only -M, so no entry has the status C.
+- mutant: tools.workflow.issue.x__commit_parts__mutmut_96
+  reason: None is false like False at the only check of bad_encoding.
+- mutant: tools.workflow.issue.x__git_bytes__mutmut_9
+  reason: git sets GIT_PREFIX itself for the commands it starts and reads no inherited value, so leaving it in the environment changes no result.
+- mutant: tools.workflow.issue.x__git_bytes__mutmut_10
+  reason: git sets GIT_PREFIX itself for the commands it starts and reads no inherited value, so leaving it in the environment changes no result.
+- mutant: tools.workflow.issue.x__git_bytes__mutmut_17
+  reason: git checks only whether GIT_NO_REPLACE_OBJECTS is set, not its value.
+- mutant: tools.workflow.issue.x__git_bytes__mutmut_20
+  reason: No caller passes input, so it is always None, which is also what subprocess.run uses by default.
+- mutant: tools.workflow.issue.x__git_bytes__mutmut_24
+  reason: No caller passes input, so it is always None, which is also what subprocess.run uses by default.
+- mutant: tools.workflow.issue.x__git_bytes__mutmut_42
+  reason: UTF-8 and utf-8 are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x__git_lines__mutmut_1
+  reason: The only caller reads rev-list output, one object ID on each line with no other whitespace, so both splits give the same list.
+- mutant: tools.workflow.issue.x__identity_value__mutmut_15
+  reason: UTF-8 and utf-8 are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x__line_findings__mutmut_7
+  reason: The tokens are read only when a base is given, so collecting them without one changes nothing.
+- mutant: tools.workflow.issue.x__line_findings__mutmut_15
+  reason: None is false like False at both checks of exempt.
+- mutant: tools.workflow.issue.x__patch_sections__mutmut_17
+  reason: A patch makes git diff-tree recurse by itself, so the output is the same without -r.
+- mutant: tools.workflow.issue.x__patch_sections__mutmut_18
+  reason: -U0 already asks git diff-tree for a patch, so the output is the same without -p.
+- mutant: tools.workflow.issue.x__patch_sections__mutmut_35
+  reason: -U0 already asks git diff-tree for a patch, so the output is the same without -p.
+- mutant: tools.workflow.issue.x__patch_sections__mutmut_21
+  reason: git diff-tree gives the same patch without this option, even with the matching colour, external diff, textconv or relative path setting on; the option only states the intent.
+- mutant: tools.workflow.issue.x__patch_sections__mutmut_22
+  reason: git diff-tree gives the same patch without this option, even with the matching colour, external diff, textconv or relative path setting on; the option only states the intent.
+- mutant: tools.workflow.issue.x__patch_sections__mutmut_23
+  reason: git diff-tree gives the same patch without this option, even with the matching colour, external diff, textconv or relative path setting on; the option only states the intent.
+- mutant: tools.workflow.issue.x__patch_sections__mutmut_24
+  reason: git diff-tree gives the same patch without this option, even with the matching colour, external diff, textconv or relative path setting on; the option only states the intent.
+- mutant: tools.workflow.issue.x__patch_sections__mutmut_25
+  reason: The file names in the patch are never read; the paths come from the raw entries.
+- mutant: tools.workflow.issue.x__patch_sections__mutmut_26
+  reason: The file names in the patch are never read; the paths come from the raw entries.
+- mutant: tools.workflow.issue.x__patch_sections__mutmut_27
+  reason: Lines before the first diff --git line belong to no section and are never read.
+- mutant: tools.workflow.issue.x__path__mutmut_6
+  reason: UTF-8 and utf-8 are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x__raw_entries__mutmut_38
+  reason: git ends every record with a NUL, so the last item is empty and stops the loop before the index can pass the end.
+- mutant: tools.workflow.issue.x__raw_entries__mutmut_41
+  reason: The status is the last space-separated field and holds no whitespace, so this split returns the same field.
+- mutant: tools.workflow.issue.x__raw_entries__mutmut_44
+  reason: The status is the last space-separated field and holds no whitespace, so this split returns the same field.
+- mutant: tools.workflow.issue.x__raw_entries__mutmut_47
+  reason: The status is the last space-separated field and holds no whitespace, so this split returns the same field.
+- mutant: tools.workflow.issue.x__raw_entries__mutmut_48
+  reason: The status is the last space-separated field and holds no whitespace, so this split returns the same field.
+- mutant: tools.workflow.issue.x__raw_entries__mutmut_58
+  reason: git diff-tree reports a copy only with -C, --find-copies-harder or -B, and the check passes only -M, so no entry has the status C.
+- mutant: tools.workflow.issue.x__raw_entries__mutmut_59
+  reason: git diff-tree reports a copy only with -C, --find-copies-harder or -B, and the check passes only -M, so no entry has the status C.
+- mutant: tools.workflow.issue.x__raw_entries__mutmut_75
+  reason: git diff-tree reports a copy only with -C, --find-copies-harder or -B, and the check passes only -M, so no entry has the status C.
+- mutant: tools.workflow.issue.x__raw_entries__mutmut_76
+  reason: git diff-tree reports a copy only with -C, --find-copies-harder or -B, and the check passes only -M, so no entry has the status C.
+- mutant: tools.workflow.issue.x__upstream_match_details__mutmut_9
+  reason: Flag value 1 changes nothing about what a pattern matches, so the same text is found.
+- mutant: tools.workflow.issue.x__upstream_match_details__mutmut_42
+  reason: Flag value 1 changes nothing about what a pattern matches, so the same text is found.
+- mutant: tools.workflow.issue.x__upstream_match_details__mutmut_72
+  reason: The private address is the last kind and has one pattern, so a higher kind or pattern number leaves every order the same.
+- mutant: tools.workflow.issue.x__upstream_match_details__mutmut_73
+  reason: The private address is the last kind and has one pattern, so a higher kind or pattern number leaves every order the same.
+- mutant: tools.workflow.issue.x_check_upstream__mutmut_34
+  reason: UTF-8 and utf-8 are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x_check_upstream__mutmut_136
+  reason: UTF-8 and utf-8 are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x_check_upstream__mutmut_49
+  reason: ASCII and ascii are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x_check_upstream__mutmut_91
+  reason: ASCII and ascii are aliases for the same Python codec, so the text decodes the same.
+- mutant: tools.workflow.issue.x_text_problems__mutmut_9
+  reason: Kind 6, the private address, has one pattern, so every form of this key orders its matches by start.
+- mutant: tools.workflow.issue.x_text_problems__mutmut_10
+  reason: Kind 6, the private address, has one pattern, so every form of this key orders its matches by start.
+- mutant: tools.workflow.issue.x_text_problems__mutmut_11
+  reason: Kind 6, the private address, has one pattern, so every form of this key orders its matches by start.
+- mutant: tools.workflow.issue.x_text_problems__mutmut_12
+  reason: Kind 6, the private address, has one pattern, so every form of this key orders its matches by start.
+- mutant: tools.workflow.issue.x_text_problems__mutmut_15
+  reason: Two matches of one kind never share both pattern and start, so the keys are never equal.
+- mutant: tools.workflow.issue.x_upstream_matches__mutmut_12
+  reason: Matches are found in pattern order and the sort is stable, so equal keys keep that order.
