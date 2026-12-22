@@ -130,6 +130,17 @@ class IssueUpstream(TestCase):
             any(call[:2] == ["queue", "update"] for call in self.calls("rig"))
         )
 
+    def edit_workflow(self, anchor, replacement):
+        original = (WORKFLOW / "workflow.toml").read_text()
+        self.assertEqual(
+            original.count(anchor),
+            1,
+            f"anchor {anchor!r} must occur exactly once in workflow.toml",
+        )
+        (self.workflow / "workflow.toml").write_text(
+            original.replace(anchor, replacement, 1)
+        )
+
     def test_dry_run_reads_everything_without_writing(self):
         code, output = self.run_upstream()
         self.assertEqual(code, 0, output)
@@ -641,22 +652,15 @@ class IssueUpstream(TestCase):
             "File the upstream request in other-owner/mapped-repo."
         )
         self.save()
-        path = self.workflow / "workflow.toml"
-        original = path.read_text()
-        path.write_text(
-            original.replace(
-                "[boards]\n", '[boards]\n"other-owner/mapped-repo" = "Tooling"\n'
-            )
+        self.edit_workflow(
+            "[boards]\n", '[boards]\n"other-owner/mapped-repo" = "Tooling"\n'
         )
         self.assertEqual(
             self.run_upstream(repo="other-owner/mapped-repo"),
             (2, "other-owner/mapped-repo is one of ours; use issue.py open\n"),
         )
-        path.write_text(
-            original.replace(
-                'exceptions = ["sh4i-yurei/second-brain"]',
-                'exceptions = ["sh4i-yurei/second-brain", "other-owner/mapped-repo"]',
-            )
+        self.edit_workflow(
+            "\nexceptions = [", '\nexceptions = ["other-owner/mapped-repo", '
         )
         self.assertEqual(
             self.run_upstream(repo="other-owner/mapped-repo"),
