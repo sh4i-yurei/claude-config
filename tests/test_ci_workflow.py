@@ -51,7 +51,7 @@ def test_python_workflow_caller():
     shell = workflow["jobs"]["shell"]
     assert shell["uses"] == (
         "sh4i-yurei/ci-workflows/.github/workflows/shell.yml@"
-        "58da91c02d82b0632d2a31fa9ee81bbb34dfe717"
+        "45275103d8dc65a8b23ab3d3c6f58235997195b6"
     )
     assert shell["with"] == {
         "caller_workflow": ".github/workflows/ci.yml",

@@ -19,7 +19,7 @@ jobs:
         "$RUNNER_TEMP/gh_2.97.0_linux_amd64/bin/gh" --version
         python -m pip install PyYAML==6.0.3 pytest==9.1.1 pytest-cov==7.1.0 mutmut==3.8.0 cryptography==50.0.1
   shell:
-    uses: sh4i-yurei/ci-workflows/.github/workflows/shell.yml@58da91c02d82b0632d2a31fa9ee81bbb34dfe717
+    uses: sh4i-yurei/ci-workflows/.github/workflows/shell.yml@45275103d8dc65a8b23ab3d3c6f58235997195b6
     with:
       caller_workflow: .github/workflows/ci.yml
       caller_job: shell
