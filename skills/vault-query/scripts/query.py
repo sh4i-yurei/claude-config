@@ -95,8 +95,18 @@ def cmd_status() -> None:
         [(p.parent.name, "") for p, _ in collect("buildlog", post="candidate")], "none"
     )
     print("Inbox (unfiled):")
-    inbox = [p for p in notes() if p.parent.name == "00_Inbox"]
-    show([(p.stem, "") for p in sorted(inbox)], "empty")
+    # The same notes hooks/vault-session-start.py lists. The archive is left out
+    # by folder and by status, because half-finished archiving is the likely
+    # mistake and either mark alone has to be enough.
+    unfiled = []
+    for p in sorted(notes()):
+        parts = p.relative_to(VAULT).parts
+        folders = parts[1:-1]
+        if parts[0] != "00_Inbox" or "09_Archive" in folders:
+            continue
+        if frontmatter(p).get("status") != "done":
+            unfiled.append((p.stem, "/".join(folders)))
+    show(unfiled, "empty")
 
 
 def cmd_list(kind: str, **filters: str) -> None:
