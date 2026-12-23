@@ -413,6 +413,19 @@ for cwd, cmd, who, reason, seat in issue_tool_reason_cases:
         assert decision["permissionDecisionReason"] == (
             "Every queue task carries a project: tag and an item: tag, so it can be found by project and item (OpenRig team decision 16)."
         ), (cmd, decision)
+    elif reason.startswith("workflow scope "):
+        verb, missing = reason.removeprefix("workflow scope ").split()
+        needs, fix = {
+            "both": (
+                "a project and an item",
+                "--project <project> and item:<item> in --tags",
+            ),
+            "project": ("a project", "--project <project>"),
+            "item": ("an item", "item:<item> in --tags"),
+        }[missing]
+        assert decision["permissionDecisionReason"] == (
+            f"rig workflow {verb} is missing {needs}, so the build's queue rows can't be found by project and item: add {fix} (OpenRig team decision 16)."
+        ), (cmd, decision)
     elif reason == "send verify":
         assert decision["permissionDecisionReason"] == (
             "rig send needs --verify, which checks that the message left the seat's input box and presses one checked Enter if it didn't: rig send --verify <address> \"<one line>\" (OpenRig team decision 13)."
