@@ -842,9 +842,57 @@
   reason: Two matches of one kind never share both pattern and start, so the keys are never equal.
 - mutant: tools.workflow.issue.x_upstream_matches__mutmut_12
   reason: Matches are found in pattern order and the sort is stable, so equal keys keep that order.
-- mutant: tools.workflow.boards.x_read_queue__mutmut_5
+- mutant: tools.workflow.boards.x_list_rows__mutmut_5
   reason: None is false like False, so subprocess.run still returns a failed command for the code to check.
-- mutant: tools.workflow.boards.x_read_queue__mutmut_9
+- mutant: tools.workflow.boards.x_list_rows__mutmut_9
   reason: check defaults to False, so leaving it out runs the command the same way.
-- mutant: tools.workflow.boards.x_report__mutmut_57
+- mutant: tools.workflow.boards.x_work_out__mutmut_60
   reason: The item only orders cards of one project. The fallback cards share an empty project that no other card has, all carry None, and are appended in id order, which the stable sort keeps.
+- mutant: tools.workflow.boards.x_how_it_ended__mutmut_36
+  reason: It renames the word for work that simply finished, and the only caller compares the word with held and dropped.
+- mutant: tools.workflow.boards.x_how_it_ended__mutmut_37
+  reason: It renames the word for work that simply finished, and the only caller compares the word with held and dropped.
+- mutant: tools.workflow.boards.x_how_it_ended__mutmut_53
+  reason: It renames the word for work that simply finished, and the only caller compares the word with held and dropped.
+- mutant: tools.workflow.boards.x_how_it_ended__mutmut_54
+  reason: It renames the word for work that simply finished, and the only caller compares the word with held and dropped.
+- mutant: tools.workflow.boards.x_ask__mutmut_21
+  reason: The only caller takes the summary when the ask is false, and None is false like the empty string.
+- mutant: tools.workflow.boards.x_held_work__mutmut_18
+  reason: The two comparisons differ only when the row's projects are all the projects, where adding all of them changes nothing.
+- mutant: tools.workflow.board_write.x_desired_draft__mutmut_1
+  reason: The only caller always passes issue_missing, so its default is never used.
+- mutant: tools.workflow.board_write.x_desired_issue__mutmut_11
+  reason: A title is sent only when an item is made as a draft or its text is updated, and an issue card gets neither because its body is empty.
+- mutant: tools.workflow.board_write.xǁPlanǁrepository__mutmut_3
+  reason: A repository name is owner/name with one slash, so splitting at the first or the last slash gives the same parts.
+- mutant: tools.workflow.board_write.xǁPlanǁcollect__mutmut_18
+  reason: It renames the type given to content that can't be read, which only has to differ from Issue and DraftIssue.
+- mutant: tools.workflow.board_write.xǁPlanǁcollect__mutmut_19
+  reason: It renames the type given to content that can't be read, which only has to differ from Issue and DraftIssue.
+- mutant: tools.workflow.board_write.xǁPlanǁcollect__mutmut_20
+  reason: It renames the type given to content that can't be read, which only has to differ from Issue and DraftIssue.
+- mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_42
+  reason: It changes the draft id used when the content has none. Only the text update sends it, and only drafts, which have ids, get a text update.
+- mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_44
+  reason: It changes the draft id used when the content has none. Only the text update sends it, and only drafts, which have ids, get a text update.
+- mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_50
+  reason: It changes the draft id used when the content has none. Only the text update sends it, and only drafts, which have ids, get a text update.
+- mutant: tools.workflow.board_write.xǁPlanǁcreate__mutmut_11
+  reason: It changes the order of two fields in one request. GitHub runs every field even when another fails (proof/probes/fields.json, bad option in the middle).
+- mutant: tools.workflow.board_write.xǁPlanǁactive__mutmut_1
+  reason: The value is only tested for truth, and None is false like the empty string.
+- mutant: tools.workflow.board_write.xǁPlanǁidle_issue__mutmut_44
+  reason: A status of Backlog that falls out of the keep list goes to the other branch, which gives Backlog.
+- mutant: tools.workflow.board_write.xǁPlanǁidle_issue__mutmut_45
+  reason: A status of Backlog that falls out of the keep list goes to the other branch, which gives Backlog.
+- mutant: tools.workflow.board_write.xǁPlanǁidle_issue__mutmut_46
+  reason: A status of Backlog that falls out of the keep list goes to the other branch, which gives Backlog.
+- mutant: tools.workflow.board_write.xǁPlanǁidle_issue__mutmut_55
+  reason: A repository name is owner/name with one slash, so splitting at the first or the last slash gives the same parts.
+- mutant: tools.workflow.board_write.x_make_plan__mutmut_48
+  reason: A repository name is owner/name with one slash, so splitting at the first or the last slash gives the same parts.
+- mutant: tools.workflow.board_write.xǁWriterǁ__init____mutmut_47
+  reason: The flag is only tested for truth, and None is false like False.
+- mutant: tools.workflow.board_write.x_sync__mutmut_46
+  reason: The flag is only tested for truth, and None is false like False.

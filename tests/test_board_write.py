@@ -170,6 +170,17 @@ def test_05_an_issue_that_moved_to_another_repository_is_not_taken(
     assert github.cards() == [("Ready", "alpha / one", None, None)]
 
 
+def test_05_an_issue_is_taken_when_github_spells_its_repository_in_other_letters(
+    queue, github, write
+):
+    issue = github.issue("sh4i-yurei/engine#7")
+    issue["repository"] = {"nameWithOwner": "SH4I-Yurei/Engine"}
+    queue.add(*alpha(), "issue:engine-7")
+
+    assert "  Ready: alpha / one (engine#7): new card\n" in write()
+    assert one(github)["content"] is issue
+
+
 def test_06_too_new_work_gets_no_new_card_but_its_old_card_moves(queue, github, write):
     github.draft(done(), "Done", title="alpha / one")
     queue.add(*alpha(), minutes=5, state="in-progress")
@@ -264,15 +275,18 @@ def test_10_long_asks_are_cut_to_what_the_field_takes(
     )
 
 
-def test_11_asks_that_just_fit_are_not_cut(queue, github, write):
+@pytest.mark.parametrize("last, end", [(2, "a | xx"), (3, "a |...")])
+def test_11_asks_are_cut_only_past_what_the_field_takes(
+    queue, github, write, last, end
+):
     sizes = [200, 200, 200, 200, 199]  # 999 characters, four separators and "5 asks: "
     for number, size in enumerate(sizes):
         queue.add(*alpha(), body=f"{number}{'a' * (size - 1)}", **WAITS)
-    queue.add(*alpha(), body="x" * 2, **WAITS)
+    queue.add(*alpha(), body="x" * last, **WAITS)
     write()
     asks = one(github)["values"]["Asks"]
 
-    assert len(asks) == 1024 and asks.endswith("a | xx")
+    assert len(asks) == 1024 and asks.endswith(end)
 
 
 def test_12_a_long_summary_is_cut_in_the_text_and_the_title(queue, github, write):
@@ -285,6 +299,13 @@ def test_12_a_long_summary_is_cut_in_the_text_and_the_title(queue, github, write
     assert first["content"]["title"] == "s" * 197 + "..."
     assert f"\n{'s' * 1000}\n" in first["content"]["body"]
     assert second["content"]["body"].endswith(f"\n{'s' * 997}...")
+
+
+def test_12_a_long_note_is_cut(queue, github, write):
+    queue.add(*alpha(), state="blocked", blockedOn="q" * 1200)
+    write()
+
+    assert one(github)["content"]["body"].endswith(f"\nNote: on {'q' * 994}...")
 
 
 def test_13_text_from_the_queue_cannot_pass_as_the_identity(queue, github, write):
@@ -398,6 +419,9 @@ def test_18_cards_past_the_first_page_are_found(queue, github, write):
         "Changed\n  In progress: alpha / one (engine#205): was Ready\n"
         + total(1, right=204)
     )
+    # Only a cursor that GitHub handed out is sent back to it.
+    pages = [asked.get("after") for asked in github.requests if "owner" in asked]
+    assert pages == [None, "100", "200"]
 
 
 @pytest.mark.parametrize("on_issue", [True, False])
@@ -472,6 +496,8 @@ def test_22_an_issue_without_open_rows_goes_where_its_state_says(
     was = [] if before == after else [f"was {before}" if before else "had no status"]
     said = ", ".join([*was, "asks", *(["outcome"] if outcome else [])])
     assert out == f"Changed\n  {after}: engine#7: {said}\n" + total(1)
+    # An issue says by its own state that it was dropped, so one request is enough.
+    assert len(github.mutations) == 1
 
 
 def test_23_a_closed_issue_with_open_rows_keeps_the_status_of_the_rows(
@@ -574,6 +600,16 @@ def test_44_a_row_that_names_only_the_slice_of_the_work_holds_its_card(
     assert one(github)["values"]["Status"] == ("In progress" if held else "Done")
 
 
+def test_44_an_open_row_holds_a_card_whose_project_left_the_settings(
+    queue, github, write
+):
+    queue.add("project:gone", "item:one")
+    github.draft(body("gone / one", "Ready"), "Ready")
+
+    assert "Left alone\n  gone / one: it has a row that isn't placed\n" in write()
+    assert github.mutations == []
+
+
 def test_45_a_row_that_names_another_project_holds_nothing_here(queue, github, write):
     queue.add("project:beta", "item:one", "issue:gone-4")
     github.draft(body("alpha / one", "Ready"), "Ready")
@@ -641,6 +677,14 @@ DONE = {"state": "done"}
         ),
         (
             [{"state": "done", "at": 1, "noted": 3}, {"state": "canceled", "at": 2}],
+            None,
+        ),
+        # Of two canceled rows, one is the newest and the other changed last.
+        (
+            [
+                {"state": "canceled", "at": 1, "noted": 3},
+                {"state": "canceled", "at": 2},
+            ],
             None,
         ),
         # Rows that name only the slice count when the slice belongs to this item alone.
@@ -736,6 +780,7 @@ def test_30_dropped_work_that_starts_again_is_no_longer_dropped(queue, github, w
 
     assert "  Ready: alpha / one (draft): was Done, text, outcome\n" in write()
     assert github.cards() == [("Ready", "alpha / one", None, None)]
+    assert len(github.mutations) == 1
 
 
 # Refusals: nothing is written
