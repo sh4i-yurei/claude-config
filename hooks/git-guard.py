@@ -73,7 +73,7 @@ GH_REASON = (
     "Allowed gh commands: run list/view/watch; pr view/list/diff/checks/status; "
     "issue view/list; repo view; api GET."
 )
-# OpenRig rig 0.7.19 uses commander 13.1.0. True means the exact option takes a value.
+# OpenRig rig 0.8.3 uses commander 13.1.0. True means the exact option takes a value.
 RIG_QUEUE_CREATE_OPTIONS = {
     **dict.fromkeys(
         (
@@ -99,6 +99,8 @@ RIG_QUEUE_CREATE_OPTIONS = {
             "--evidence-ref",
             "--host",
             "--return-route",
+            "--blocked-on",
+            "--wake-after",
         ),
         True,
     ),
@@ -122,6 +124,7 @@ RIG_QUEUE_HANDOFF_OPTIONS = {
             "--summary",
             "--evidence-ref",
             "--host",
+            "--note-file",
         ),
         True,
     ),
@@ -132,13 +135,36 @@ RIG_QUEUE_HANDOFF_OPTIONS = {
 RIG_QUEUE_OPTIONS = {
     "create": RIG_QUEUE_CREATE_OPTIONS,
     "handoff": RIG_QUEUE_HANDOFF_OPTIONS,
-    "handoff-and-complete": RIG_QUEUE_HANDOFF_OPTIONS,
+    "handoff-and-complete": {**RIG_QUEUE_HANDOFF_OPTIONS, "--resolution": True},
 }
 RIG_QUEUE_TAG_REASON = (
     "Every queue task carries a project: tag and an item: tag, so it can be "
     "found by project and item (OpenRig team decision 16)."
 )
-# OpenRig rig 0.7.19 uses commander 13.1.0. True means the exact option takes a value.
+# OpenRig rig 0.8.3 uses commander 13.1.0. True means the exact option takes a value.
+RIG_WORKFLOW_RUN_OPTIONS = {
+    **dict.fromkeys(
+        (
+            "--root-objective",
+            "--title",
+            "--created-by",
+            "--entry-owner",
+            "--rig",
+            "--pod",
+            "--project",
+            "--mission",
+            "--slice",
+            "--tags",
+        ),
+        True,
+    ),
+    **dict.fromkeys(("--json", "-h", "--help"), False),
+}
+RIG_WORKFLOW_OPTIONS = {
+    "instantiate": {**RIG_WORKFLOW_RUN_OPTIONS, "--operation-key": True},
+    "run": RIG_WORKFLOW_RUN_OPTIONS,
+}
+# OpenRig rig 0.8.3 uses commander 13.1.0. True means the exact option takes a value.
 RIG_SEND_OPTIONS = {
     **dict.fromkeys(
         (
@@ -150,6 +176,7 @@ RIG_SEND_OPTIONS = {
             "--host",
             "--from",
             "--context",
+            "--text-file",
         ),
         True,
     ),
@@ -1398,6 +1425,12 @@ def rig_options(args, options):
     return seen, None, False
 
 
+def has_tag(seen, prefix):
+    """Answer whether --tags holds the prefix with something after it."""
+    tags = [tag.strip() for tag in seen.get("--tags", "").split(",")]
+    return any(tag.startswith(prefix) and len(tag) > len(prefix) for tag in tags)
+
+
 def rig_queue_problem(args):
     if len(args) < 2 or args[0] != "queue" or args[1] not in RIG_QUEUE_OPTIONS:
         return None
@@ -1406,15 +1439,34 @@ def rig_queue_problem(args):
         return None
     if reason:
         return reason
-    tags_value = seen.get("--tags", "")
-    tags = [tag.strip() for tag in tags_value.split(",") if tag.strip()]
-    if not any(
-        tag.startswith("project:") and len(tag) > len("project:") for tag in tags
-    ):
-        return RIG_QUEUE_TAG_REASON
-    if not any(tag.startswith("item:") and len(tag) > len("item:") for tag in tags):
+    if not has_tag(seen, "project:") or not has_tag(seen, "item:"):
         return RIG_QUEUE_TAG_REASON
     return None
+
+
+def rig_workflow_problem(args):
+    if len(args) < 2 or args[0] != "workflow" or args[1] not in RIG_WORKFLOW_OPTIONS:
+        return None
+    seen, reason, help_seen = rig_options(args[2:], RIG_WORKFLOW_OPTIONS[args[1]])
+    if help_seen:
+        return None
+    if reason:
+        return reason
+    project = seen.get("--project", "").strip() or has_tag(seen, "project:")
+    item = has_tag(seen, "item:")
+    if project and item:
+        return None
+    if item:
+        missing, fix = "a project", "--project <project>"
+    elif project:
+        missing, fix = "an item", "item:<item> in --tags"
+    else:
+        missing = "a project and an item"
+        fix = "--project <project> and item:<item> in --tags"
+    return (
+        f"rig workflow {args[1]} is missing {missing}, so the build's queue rows "
+        f"can't be found by project and item: add {fix} (OpenRig team decision 16)."
+    )
 
 
 def rig_send_problem(args):
@@ -1568,6 +1620,7 @@ def command(node, cwd, agent, source, pipeline_input=(), candidate_args=None):
         return (
             cwd,
             rig_queue_problem(args[1:])
+            or rig_workflow_problem(args[1:])
             or rig_send_problem(args[1:])
             or rig_seat_problem(args[1:]),
         )

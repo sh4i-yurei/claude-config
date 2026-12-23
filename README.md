@@ -143,6 +143,7 @@ Under the strict policy the guard refuses every push, including git send-pack an
 Under both policies the guard refuses git worktree remove with --force while the worktree holds modified or untracked files, because they exist nowhere else.
 The guard refuses AI attribution in a commit message it can read.
 The guard refuses a new queue task without a project tag and an item tag.
+It also refuses `rig workflow instantiate` and `rig workflow run` without a project and an item, so a build's queue tasks can be found by both.
 Under both policies the guard refuses rig send without --verify, which checks that the message left the seat's input box.
 Under both policies the guard refuses resuming or forking an old Codex session, because every build runs in a fresh session.
 The guard judges the command inside herdr pane run as it judges bash -c.
