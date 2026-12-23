@@ -842,3 +842,9 @@
   reason: Two matches of one kind never share both pattern and start, so the keys are never equal.
 - mutant: tools.workflow.issue.x_upstream_matches__mutmut_12
   reason: Matches are found in pattern order and the sort is stable, so equal keys keep that order.
+- mutant: tools.workflow.boards.x_read_queue__mutmut_5
+  reason: None is false like False, so subprocess.run still returns a failed command for the code to check.
+- mutant: tools.workflow.boards.x_read_queue__mutmut_9
+  reason: check defaults to False, so leaving it out runs the command the same way.
+- mutant: tools.workflow.boards.x_report__mutmut_57
+  reason: The item only orders cards of one project. The fallback cards share an empty project that no other card has, all carry None, and are appended in id order, which the stable sort keeps.

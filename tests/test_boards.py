@@ -3,6 +3,7 @@
 import importlib
 import json
 import os
+import runpy
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -795,3 +796,107 @@ def test_30_a_bad_product_or_board_table_says_what_is_wrong(
     (config.DIRECTORY / "workflow.toml").write_text(SETTINGS.replace(old, new, 1))
 
     assert show() == (2, "", f"boards: workflow.toml: {message}\n")
+
+
+def test_31_run_as_a_script_it_exits_with_the_status_of_show(
+    queue, boards, capsys, monkeypatch
+):
+    # The source even in a mutation run, as in case 21. Case 21's own process is not
+    # measured by coverage, so this one runs the script here.
+    source = ROOT.parent if ROOT.name == "mutants" else ROOT
+    script = str(source / "tools/workflow/boards.py")
+    queue.add(*alpha())
+    monkeypatch.setattr(sys, "argv", [script, "show"])
+
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(script, run_name="__main__")
+
+    assert (stopped.value.code, capsys.readouterr().out) == (
+        0,
+        (
+            "Zebra\n"
+            "  Ready: alpha / one (draft): Summary 1\n"
+            "1 card, 0 too new, 0 rows not placed, 0 rows left out\n"
+        ),
+    )
+
+
+def test_32_a_fallback_card_sorts_before_a_project_starting_with_a_digit(queue, show):
+    settings = config.DIRECTORY / "workflow.toml"
+    settings.write_text(SETTINGS.replace('"beta" = "Apple"', '"1st" = "Apple"'))
+    queue.add("project:1st", "item:b", state="blocked", blockedOn="mark")
+    queue.add(state="blocked", blockedOn="mark")
+
+    assert show()[1] == (
+        "Apple\n"
+        "  Waiting on me: q2 (draft), no project tag: Summary 2\n"
+        "    Asks: Body 2\n"
+        "  Waiting on me: 1st / b (draft): Summary 1\n"
+        "    Asks: Body 1\n"
+        "2 cards, 0 too new, 0 rows not placed, 0 rows left out\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "arguments, line",
+    [
+        (
+            ["--help"],
+            (
+                "Print the board card that each piece of open work in OpenRig's queue "
+                "should have."
+            ),
+        ),
+        (["--help"], "show print the cards without touching any board"),
+    ],
+)
+def test_33_the_help_says_what_show_does(boards, capsys, monkeypatch, arguments, line):
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    with pytest.raises(SystemExit) as stopped:
+        boards().main(arguments)
+
+    assert stopped.value.code == 0
+    out = capsys.readouterr().out
+    assert line in [" ".join(text.split()) for text in out.splitlines()]
+
+
+def test_34_leaving_out_the_command_is_named(boards, capsys, monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    with pytest.raises(SystemExit):
+        boards().main([])
+
+    assert capsys.readouterr().err.endswith(
+        "error: the following arguments are required: command\n"
+    )
+
+
+def test_35_a_draft_row_exactly_an_hour_old_has_its_card(
+    queue, show, boards, monkeypatch
+):
+    now = datetime(2026, 12, 22, 11, 0, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(boards(), "datetime", Clock)
+    queue.add(*alpha(), tsCreated="2026-12-22T10:00:00.000Z")
+
+    assert show()[1].splitlines()[:2] == [
+        "Zebra",
+        "  Ready: alpha / one (draft): Summary 1",
+    ]
+
+
+def test_36_a_mapping_that_is_not_owner_and_name_gives_no_board(queue, show):
+    settings = config.DIRECTORY / "workflow.toml"
+    settings.write_text(
+        SETTINGS.replace("[projects]", '"owner/group/tool" = "Zebra"\n[projects]')
+    )
+    queue.add(*alpha(), "issue:tool-1")
+
+    assert "  q1: no board for issue tool-1: Summary 1\n" in show()[1]
