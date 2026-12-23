@@ -678,3 +678,77 @@ def test_23_only_the_row_that_decides_a_waiting_card_shows_its_ask(queue, show):
         "  In progress: alpha / run (draft): Summary 4\n"
         "2 cards, 0 too new, 0 rows not placed, 0 rows left out\n"
     )
+
+
+def test_24_a_fallback_card_sorts_before_a_project_card_of_its_status(queue, show):
+    queue.add("project:beta", "item:b", state="blocked", blockedOn="mark")
+    queue.add(state="blocked", blockedOn="mark")
+
+    assert show() == (
+        0,
+        (
+            "Apple\n"
+            "  Waiting on me: q2 (draft), no project tag: Summary 2\n"
+            "    Asks: Body 2\n"
+            "  Waiting on me: beta / b (draft): Summary 1\n"
+            "    Asks: Body 1\n"
+            "2 cards, 0 too new, 0 rows not placed, 0 rows left out\n"
+        ),
+        "",
+    )
+
+
+def test_25_a_time_with_no_zone_is_refused(queue, show):
+    queue.answer(rows=[{**ROW, "tsCreated": "2026-12-22T10:00:00.000"}])
+
+    assert show() == (1, "", "boards: row q1 has no usable tsCreated\n")
+
+
+def test_26_a_rig_that_cannot_be_run_is_named(queue, show, monkeypatch):
+    (queue.folder / "rig").chmod(0o644)
+    # Nothing else on the PATH, so no other `rig` can answer.
+    monkeypatch.setenv("PATH", str(queue.folder))
+
+    assert show() == (
+        1,
+        "",
+        "boards: rig could not be run: [Errno 13] Permission denied: 'rig'\n",
+    )
+
+
+def test_27_a_clash_names_every_issue_and_every_piece_of_work(queue, show):
+    for number in (1, 2, 3):
+        queue.add(*alpha("many"), f"issue:engine-{number}")
+    for item in ("x", "y", "z"):
+        queue.add(*alpha(item), "issue:engine-9")
+
+    lines = show()[1].splitlines()
+
+    assert (
+        "  q1: alpha / many names issues engine#1, engine#2 and engine#3: Summary 1"
+        in lines
+    )
+    assert (
+        "  q4: issue engine#9 is named by alpha / x, alpha / y and alpha / z: "
+        "Summary 4" in lines
+    )
+
+
+def test_28_a_repository_name_on_two_boards_has_no_board(queue, show):
+    settings = config.DIRECTORY / "workflow.toml"
+    settings.write_text(
+        SETTINGS.replace("[projects]", '"other/engine" = "Apple"\n[projects]')
+    )
+    queue.add(*alpha(), "issue:engine-1")
+
+    assert show()[1] == (
+        "Not placed\n"
+        "  q1: no board for issue engine-1: Summary 1\n"
+        "0 cards, 0 too new, 1 row not placed, 0 rows left out\n"
+    )
+
+
+def test_29_a_pending_row_marked_as_blocked_on_me_is_ready(queue, show):
+    queue.add(*alpha(), blockedOn="mark")
+
+    assert "  Ready: alpha / one (draft): Summary 1\n" in show()[1]
