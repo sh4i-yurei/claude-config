@@ -434,7 +434,7 @@ def test_d17_docs_and_unit():
     assert "weekly.jsonl" in meter_row and "--projects" not in meter_row
     unit = (SCRIPT.parent / "systemd/token-meter.service").read_text()
     assert (
-        "Description=Report the week's real Claude usage to Operator (Token baseline decision 17)"
+        "Description=Print the week's real Claude usage to the journal (Token baseline decision 17)"
         in unit
     )
 
@@ -610,7 +610,7 @@ def test_u1_unit_waits_for_dev_container():
     assert unit["Service"]["Type"] == "oneshot"
     assert unit["Service"]["TimeoutStartSec"] == "15min"
     assert unit["Service"]["ExecStart"] == (
-        "/usr/bin/python3 %h/Documents/claude-config/tools/token-usage/meter.py --post"
+        "/usr/bin/python3 %h/Documents/claude-config/tools/token-usage/meter.py"
     )
 
 
@@ -700,7 +700,7 @@ def test_r1_docs_name_the_container_rule():
     assert section.index("dev-container.service") < section.index(
         "cp tools/token-usage/systemd/token-meter.service"
     )
-    assert all(s in section for s in ("not posting", "failed", "atomic"))
+    assert all(s in section for s in ("not posting", "tells nobody", "atomic"))
     architecture = (ROOT / "ARCHITECTURE.md").read_text()
     cells = next(
         line.split("|")
@@ -709,3 +709,64 @@ def test_r1_docs_name_the_container_rule():
     )
     assert "isn't running" in cells[4]
     assert "dev container" in cells[5]
+
+
+def parsed_unit():
+    unit = UnitFile(interpolation=None, strict=False)
+    unit.read(SCRIPT.parent / "systemd/token-meter.service")
+    return unit
+
+
+def test_u1_unit_has_one_exec_start_line():
+    raw = (SCRIPT.parent / "systemd/token-meter.service").read_text()
+    lines = [line for line in raw.splitlines() if line.startswith("ExecStart")]
+    assert len(lines) == 1
+
+
+def test_u2_unit_description_says_journal():
+    assert parsed_unit()["Unit"]["Description"] == (
+        "Print the week's real Claude usage to the journal (Token baseline decision 17)"
+    )
+
+
+def test_u3_installed_unit_arguments_post_nothing(meter, capsys):
+    command = parsed_unit()["Service"]["ExecStart"].split()
+    script = next(i for i, part in enumerate(command) if part.endswith("/meter.py"))
+    d7_log()
+    calls, run = recorder(())
+    code = meter.main(command[script + 1 :] + ["--now", NOW], run=run)
+    assert "used 13% at 2026-12-16T14:00Z" in capsys.readouterr().out
+    assert code == 0 and calls == []
+
+
+def test_r1_readme_says_the_unit_only_prints():
+    readme = (SCRIPT.parent / "README.md").read_text()
+    section = readme[readme.index("## The weekly meter") : readme.index("## Limits")]
+    section = " ".join(section.split())
+    for phrase in (
+        "journalctl --user -u token-meter.service",
+        "unit runs the meter without `--post`",
+        "tells nobody",
+        "on the host",
+        "outside the 14:00 UTC hour",
+        "--now",
+        "--post",
+        "lower bound",
+        "no alert is posted",
+        "not posting",
+        "atomic",
+    ):
+        assert phrase in section
+    assert section.index("dev-container.service") < section.index("cp tools/")
+    assert "the unit goes failed" not in section
+
+
+def test_r2_architecture_says_only_post_posts():
+    architecture = (ROOT / "ARCHITECTURE.md").read_text()
+    cells = next(
+        line.split("|")
+        for line in architecture.splitlines()
+        if line.startswith("|") and "tools/token-usage/meter.py" in line.split("|")[1]
+    )
+    assert "only with `--post`" in cells[2]
+    assert "without `--post`" in cells[3]
