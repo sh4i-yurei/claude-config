@@ -66,6 +66,12 @@ have consistently been finished in an evening. Estimate in:
 - **steps that wait on Mark,** listed separately: browser clicks, merges, decisions, testing by
   hand, play-testing. These are usually where the time goes.
 
+## Find code by what it does
+
+When you know what code does but not what it is called, run
+`XDG_DATA_HOME=~/.cache lumen search --summary -n 5 "<question>"` from the repository root. It
+lists likely places. For an exact name, use grep. Don't run it in `~/Documents/Second_Brain`.
+
 ## Before writing code
 
 - Is this a one-file trivial fix Mark asked for, or configuration and instructions that don't run?
