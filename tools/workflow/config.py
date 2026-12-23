@@ -7,6 +7,7 @@ import tomllib
 
 DIRECTORY = Path(__file__).resolve().parent
 COLOR = re.compile(r"[0-9a-fA-F]{6}\Z")
+PROJECT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 class ConfigError(Exception):
@@ -79,9 +80,8 @@ def load():
     return owners, set(exceptions), global_labels, repository_labels
 
 
-def load_board_config():
-    """Return repository board mappings and product names in configured order."""
-    data = _read("workflow.toml")
+def _board_tables(data):
+    """Check [products] and [boards]; return both, with each board as a product name."""
     products = data.get("products")
     if not isinstance(products, dict):
         raise ConfigError("workflow.toml: missing or invalid products table")
@@ -107,7 +107,6 @@ def load_board_config():
     boards = data.get("boards")
     if not isinstance(boards, dict):
         raise ConfigError("workflow.toml: missing or invalid boards table")
-    result = {}
     for repo, product in boards.items():
         if (
             not isinstance(repo, str)
@@ -120,8 +119,56 @@ def load_board_config():
             raise ConfigError(
                 f"workflow.toml: board mapping for {repo} names unknown product {product}"
             )
-        result[repo] = dict(products[product])
+    return products, boards
+
+
+def _project_boards(data, products):
+    projects = data.get("projects")
+    if not isinstance(projects, dict):
+        raise ConfigError("workflow.toml: missing or invalid projects table")
+    for name, product in projects.items():
+        if not PROJECT.fullmatch(name) or not isinstance(product, str) or not product:
+            raise ConfigError(f"workflow.toml: invalid project {name}")
+        if product not in products:
+            raise ConfigError(
+                f"workflow.toml: project {name} names unknown product {product}"
+            )
+    return projects
+
+
+def _fallback_board(data, products):
+    fallback = data.get("fallback")
+    if (
+        not isinstance(fallback, dict)
+        or set(fallback) != {"board"}
+        or not isinstance(fallback["board"], str)
+        or not fallback["board"]
+    ):
+        raise ConfigError("workflow.toml: missing or invalid fallback board")
+    if fallback["board"] not in products:
+        raise ConfigError(
+            f"workflow.toml: fallback names unknown product {fallback['board']}"
+        )
+    return fallback["board"]
+
+
+def load_board_config():
+    """Return repository board mappings and product names in configured order."""
+    products, boards = _board_tables(_read("workflow.toml"))
+    result = {repo: dict(products[product]) for repo, product in boards.items()}
     return result, list(products)
+
+
+def load_card_config():
+    """Return what the board cards need, naming each board by its product.
+
+    That is the product names in configured order, the board of each repository,
+    the board of each project and the fallback board.
+    """
+    data = _read("workflow.toml")
+    products, boards = _board_tables(data)
+    projects = _project_boards(data, products)
+    return list(products), boards, projects, _fallback_board(data, products)
 
 
 def load_boards():

@@ -19,15 +19,17 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
 - `tools/`: standalone scripts that aren't skills. `tools/token-usage/` measures where Claude
   Code's and Codex's tokens go, from their session files.
 - `tools/workflow/`: `labels.toml` defines global labels and repository-specific `scope:` labels.
-  `workflow.toml` lists GitHub owners, workflow exceptions, each active repository's board and
-  the `[upstream]` approval and text rules.
+  `workflow.toml` lists GitHub owners, workflow exceptions, each active repository's board,
+  each project's board, the fallback board and the `[upstream]` approval and text rules.
   `config.py` validates both files, and `sync_labels.py` applies the definitions to every active
   repository returned by GitHub for those owners. A newly created repository receives the global
   labels without an entry in either file. `issue.py open` creates a checked issue on our boards;
   `issue.py upstream` files an approved issue outside them and opens a tracking issue. `open` places it
   and stray open issues on that repository's board. `handoff_cost.py` counts the Codex sessions
   that followed one handoff, with their model calls and tokens. `handoff_send.py` delivers a
-  handoff or its Response notice to a named live session.
+  handoff or its Response notice to a named live session. `boards.py show` reads OpenRig's open
+  queue rows and prints the card each piece of work should have, with its board and status, and
+  the rows it can't place. It touches no GitHub board.
 - `telemetry/`: a Podman Quadlet unit and an OpenTelemetry Collector config that keep Claude
   Code's `skill_activated` events, and nothing else, in one local file. See
   [Skill telemetry](#skill-telemetry).
