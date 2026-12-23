@@ -15,6 +15,31 @@ private_paths = ["/home/", "/var/home/", "/Users/", "Documents/", "Second_Brain"
 hostnames = ["keepbreath.ing", ".ts.net", "vaultserv"]
 secret_patterns = ['gh[pousr]_[A-Za-z0-9]{36,}', 'github_pat_[A-Za-z0-9_]{22,}', '-----BEGIN [A-Z ]*PRIVATE KEY-----', 'sk-ant-[A-Za-z0-9_-]{20,}', 'AKIA[0-9A-Z]{16}', 'xox[abprs]-[A-Za-z0-9-]{10,}', 'Bearer\s+[A-Za-z0-9._~+/=-]{20,}']
 
+[fallback]
+board = "Workflow engine"
+
+[projects]
+"platform" = "Platform"
+"ansible-configuration-management" = "Platform"
+"backups" = "Platform"
+"deploy-automation-for-the-contact-api" = "Platform"
+"engineserv" = "Platform"
+"infrastructure-as-code" = "Platform"
+"staging-environment" = "Platform"
+"workflow-engine" = "Workflow engine"
+"code-and-vault-lookup-tools" = "Workflow engine"
+"jev-decision-layer" = "Workflow engine"
+"openrig-team" = "Workflow engine"
+"token-baseline-and-quick-wins" = "Workflow engine"
+"work-system" = "Workflow engine"
+"workstation-model-service" = "Workflow engine"
+"diagram-workflow" = "Tooling"
+"vault-system" = "Tooling"
+"workflow-upkeep" = "Tooling"
+"blog-content" = "keepbreath.ing"
+"keepbreath-ing" = "keepbreath.ing"
+"site-polish" = "keepbreath.ing"
+
 [products]
 "keepbreath.ing" = { owner = "sh4i-yurei", number = 1 }
 "Tooling" = { owner = "sh4i-yurei", number = 2 }
