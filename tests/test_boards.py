@@ -752,3 +752,46 @@ def test_29_a_pending_row_marked_as_blocked_on_me_is_ready(queue, show):
     queue.add(*alpha(), blockedOn="mark")
 
     assert "  Ready: alpha / one (draft): Summary 1\n" in show()[1]
+
+
+APPLE = '"Apple" = { owner = "sh4i-yurei", number = 2 }'
+ENGINE = '"sh4i-yurei/engine" = "Zebra"'
+
+
+@pytest.mark.parametrize(
+    "old, new, message",
+    [
+        ("[products]", "[other]", "missing or invalid products table"),
+        (APPLE, '"Apple" = 4', "invalid product Apple"),
+        (APPLE, APPLE.replace('"Apple"', '""'), "invalid product "),
+        (APPLE, APPLE.replace("2 }", "2, extra = 1 }"), "invalid product Apple"),
+        (APPLE, APPLE.replace('"sh4i-yurei"', "4"), "invalid product Apple"),
+        (APPLE, APPLE.replace('"sh4i-yurei"', '""'), "invalid product Apple"),
+        (APPLE, APPLE.replace("2 }", "true }"), "invalid product Apple"),
+        (APPLE, APPLE.replace("2 }", "0 }"), "invalid product Apple"),
+        (
+            APPLE,
+            APPLE.replace("2 }", "1 }"),
+            "products Zebra and Apple share board sh4i-yurei 1",
+        ),
+        ("[boards]", "[other]", "missing or invalid boards table"),
+        (ENGINE, '"engine" = "Zebra"', "invalid board mapping for engine"),
+        (
+            ENGINE,
+            '"sh4i-yurei/engine" = 4',
+            "invalid board mapping for sh4i-yurei/engine",
+        ),
+        (
+            ENGINE,
+            '"sh4i-yurei/engine" = ""',
+            "invalid board mapping for sh4i-yurei/engine",
+        ),
+    ],
+)
+def test_30_a_bad_product_or_board_table_says_what_is_wrong(
+    queue, show, old, new, message
+):
+    assert old in SETTINGS
+    (config.DIRECTORY / "workflow.toml").write_text(SETTINGS.replace(old, new, 1))
+
+    assert show() == (2, "", f"boards: workflow.toml: {message}\n")
