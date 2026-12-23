@@ -171,6 +171,24 @@ def load_card_config():
     return list(products), boards, projects, _fallback_board(data, products)
 
 
+def load_board_address(name, writing):
+    """Return a configured board address after checking its write switch."""
+    data = _read("workflow.toml")
+    products, _ = _board_tables(data)
+    table = data.get("writing")
+    enabled = table.get("boards") if isinstance(table, dict) else None
+    if not isinstance(enabled, list) or any(not isinstance(x, str) for x in enabled):
+        raise ConfigError("workflow.toml: missing or invalid writing boards")
+    for product in enabled:
+        if product not in products:
+            raise ConfigError(f"workflow.toml: writing names unknown product {product}")
+    if name not in products:
+        raise ConfigError(f"no board is named {name}")
+    if writing and name not in enabled:
+        raise ConfigError(f"writing is not switched on for {name}")
+    return dict(products[name])
+
+
 def load_boards():
     """Return validated repository-to-project mappings from workflow.toml."""
     boards, _ = load_board_config()

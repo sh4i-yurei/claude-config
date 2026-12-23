@@ -46,7 +46,7 @@ def test_python_workflow_caller():
     assert '"$GITHUB_PATH"' in install
     assert (
         "python -m pip install PyYAML==6.0.3 pytest==9.1.1 "
-        "pytest-cov==7.1.0 mutmut==3.8.0 cryptography==50.0.1"
+        "pytest-cov==7.1.0 mutmut==3.8.0 cryptography==50.0.1 graphql-core==3.3.2"
     ) in install.splitlines()
     shell = workflow["jobs"]["shell"]
     assert shell["uses"] == (

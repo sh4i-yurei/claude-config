@@ -29,7 +29,8 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
   that followed one handoff, with their model calls and tokens. `handoff_send.py` delivers a
   handoff or its Response notice to a named live session. `boards.py show` reads OpenRig's open
   queue rows and prints the card each piece of work should have, with its board and status, and
-  the rows it can't place. It touches no GitHub board.
+  the rows it can't place. It touches no GitHub board. `boards.py write <board>` makes one
+  switched-on board match those cards; `--dry-run` previews the changes without writing.
 - `telemetry/`: a Podman Quadlet unit and an OpenTelemetry Collector config that keep Claude
   Code's `skill_activated` events, and nothing else, in one local file. See
   [Skill telemetry](#skill-telemetry).

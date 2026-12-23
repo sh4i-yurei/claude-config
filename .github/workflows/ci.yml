@@ -17,7 +17,7 @@ jobs:
         tar -xzf "$archive" -C "$RUNNER_TEMP"
         echo "$RUNNER_TEMP/gh_2.97.0_linux_amd64/bin" >> "$GITHUB_PATH"
         "$RUNNER_TEMP/gh_2.97.0_linux_amd64/bin/gh" --version
-        python -m pip install PyYAML==6.0.3 pytest==9.1.1 pytest-cov==7.1.0 mutmut==3.8.0 cryptography==50.0.1
+        python -m pip install PyYAML==6.0.3 pytest==9.1.1 pytest-cov==7.1.0 mutmut==3.8.0 cryptography==50.0.1 graphql-core==3.3.2
   shell:
     uses: sh4i-yurei/ci-workflows/.github/workflows/shell.yml@45275103d8dc65a8b23ab3d3c6f58235997195b6
     with:

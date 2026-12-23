@@ -18,6 +18,9 @@ secret_patterns = ['gh[pousr]_[A-Za-z0-9]{36,}', 'github_pat_[A-Za-z0-9_]{22,}',
 [fallback]
 board = "Workflow engine"
 
+[writing]
+boards = []
+
 [projects]
 "platform" = "Platform"
 "ansible-configuration-management" = "Platform"
