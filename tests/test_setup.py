@@ -24,6 +24,12 @@ from tools import setup
 
 PIECES = ("skills", "hooks", "rules", "roles")
 STAMP = r"\.bak-\d{8}-\d{6}-\d{6}"
+NOTICE_COMMAND = (
+    "sh -c '[ -x ~/.local/bin/seat-handover ]"
+    " && ~/.local/bin/seat-handover notice || true'"
+)
+NOTICE = {"type": "command", "command": NOTICE_COMMAND, "timeout": 10}
+NOTICE_EVENTS = ("PostToolUse", "Stop")
 
 
 def tracked(home):
@@ -569,11 +575,14 @@ def test_tracked_file_and_documentation():
         sum(
             len(group["hooks"]) for groups in data["hooks"].values() for group in groups
         )
-        == 11
+        == 13
     )
     for groups in data["hooks"].values():
         for group in groups:
             for hook in group["hooks"]:
+                if hook["command"] == NOTICE_COMMAND:
+                    # Its script belongs to workflow-engine, not to hooks/.
+                    continue
                 script = next(
                     word
                     for word in shlex.split(hook["command"])
@@ -606,3 +615,97 @@ def test_tracked_file_and_documentation():
     assert "ln -s" not in sections["Setting up a machine"]
     for name in ("Handoff check registration", "Session naming registration"):
         assert "```json\n" not in sections[name]
+
+
+def notice_env(home):
+    return {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+
+
+def setup_script(home):
+    return subprocess.run(
+        ["bash", str(ROOT / "setup.sh"), "--home", str(home)],
+        env=notice_env(home),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+
+def notice_groups(data, event):
+    return [
+        group
+        for group in data["hooks"][event]
+        if any("seat-handover" in hook["command"] for hook in group["hooks"])
+    ]
+
+
+@pytest.fixture
+def set_up_home(tmp_path):
+    home = tmp_path / "home"
+    setup_script(home)
+    return home
+
+
+@pytest.mark.parametrize("event", NOTICE_EVENTS)
+def test_notice_is_the_last_tracked_group_without_a_matcher(event):
+    data = json.loads((ROOT / "user-settings.json").read_text())
+    assert notice_groups(data, event) == [{"hooks": [NOTICE]}]
+    assert data["hooks"][event][-1] == {"hooks": [NOTICE]}
+
+
+@pytest.mark.parametrize("event", NOTICE_EVENTS)
+def test_setup_writes_the_notice_command_unchanged(set_up_home, event):
+    data = json.loads(settings(set_up_home).read_text())
+    assert notice_groups(data, event) == [{"hooks": [NOTICE]}]
+
+
+def test_second_setup_leaves_the_notice_settings_alone(set_up_home):
+    before = settings(set_up_home).read_bytes()
+    output = setup_script(set_up_home)
+    assert b"seat-handover" in before
+    assert settings(set_up_home).read_bytes() == before
+    assert "already holds the tracked settings" in output
+
+
+def run_notice(home, event, text, mode=0o755):
+    """Run the command setup wrote, as Claude Code does, with this tool text."""
+    groups = notice_groups(json.loads(settings(home).read_text()), event)
+    assert groups, f"no notice command is registered for {event}"
+    tool = home / ".local/bin/seat-handover"
+    if text is not None:
+        tool.parent.mkdir(parents=True)
+        tool.write_text(text)
+        tool.chmod(mode)
+    return subprocess.run(
+        ["/bin/sh", "-c", groups[0]["hooks"][0]["command"]],
+        input=json.dumps({"hook_event_name": event}),
+        env=notice_env(home),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize("event", NOTICE_EVENTS)
+@pytest.mark.parametrize(
+    ("text", "mode"),
+    [
+        (None, 0o755),
+        ("#!/bin/sh\necho ran\n", 0o644),
+        ("#!/bin/sh\necho broken >&2\nexit 1\n", 0o755),
+        ("#!/bin/sh\necho broken >&2\nexit 2\n", 0o755),
+        ("#!/bin/sh\nkill -9 $$\n", 0o755),
+    ],
+    ids=["absent", "not-executable", "exit-1", "exit-2", "killed"],
+)
+def test_no_state_of_the_notice_tool_fails_the_hook(set_up_home, event, text, mode):
+    result = run_notice(set_up_home, event, text, mode)
+    assert result.returncode == 0
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("event", NOTICE_EVENTS)
+def test_notice_tool_gets_the_event_and_its_answer_is_passed_on(set_up_home, event):
+    result = run_notice(set_up_home, event, '#!/bin/sh\nprintf "%s|" "$@"\ncat\n')
+    assert result.returncode == 0
+    assert result.stdout == "notice|" + json.dumps({"hook_event_name": event})
