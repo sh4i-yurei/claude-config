@@ -11,6 +11,8 @@ in this checkout is what every running Claude session loads, the moment it lands
 work happens in a worktree under `~/Documents/worktrees/` and reaches `main` as one commit,
 never by switching branches here. Setup merges the tracked `user-settings.json` into
 `~/.claude/settings.json`, which stays outside the repository and wires the hooks to events.
+Setup also registers one command, `seat-handover notice`, whose script belongs to workflow-engine
+and not to `hooks/`.
 Codex also runs one of these hooks, `git-guard.py`, from its own `hooks.json`.
 
 ## The pieces
