@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 
@@ -686,3 +687,211 @@ def test_missing_vault_folder(tmp_path, runner):
     home.mkdir()
     code, out, err = runner(missing, home, "-m", "x", "--", "c.txt", cwd=tmp_path)
     assert (code, out, err) == (2, "", f"not a git repository: {missing}\n")
+
+
+LONG = "x" * 2001
+LONG_ADVICE = (
+    "a line and its file's path over 2000 bytes together can stop every vault search: "
+    "break the line up; nothing committed\n"
+)
+
+
+def commit_notes(vault, notes):
+    for name, text in notes.items():
+        path = vault / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text if isinstance(text, bytes) else text.encode())
+        git(vault, "add", "-f", "--", name)
+    git(vault, "commit", "--no-verify", "-qm", "earlier notes")
+    git(vault, "push", "-q", "origin", "main")
+
+
+@pytest.mark.parametrize(
+    "text,number,size",
+    [
+        pytest.param(f"# A\n\n{LONG}\nend\n", 3, 2001, id="middle"),
+        pytest.param(f"# A\n{LONG}", 2, 2001, id="last line without a newline"),
+        pytest.param("\u20ac" * 667 + "\n", 1, 2001, id="bytes, not characters"),
+        pytest.param(b"\xff" * 2001 + b"\n", 1, 2001, id="not UTF-8"),
+        pytest.param(b"x" * 1500 + b"\r" + b"y" * 1500 + b"\n", 1, 3001, id="lone CR"),
+    ],
+)
+def test_long_line_refused(tmp_path, runner, text, number, size):
+    vault, origin, home = setup_vault(tmp_path)
+    old = head(vault)
+    (vault / "a.md").write_bytes(text if isinstance(text, bytes) else text.encode())
+
+    code, out, err = runner(vault, home, "-m", "add a", "--", "a.md")
+
+    assert (code, out, err) == (1, "", f"a.md:{number}: {size} bytes\n{LONG_ADVICE}")
+    assert (head(vault), origin_head(origin), staged(vault)) == (old, old, [])
+
+
+def test_line_at_the_limit_commits(tmp_path, runner):
+    vault, origin, home = setup_vault(tmp_path)
+    (vault / "a.md").write_text("x" * 1996 + "\n" + "\u00e9" * 998 + "\n")
+
+    code, out, err = runner(vault, home, "-m", "add a", "--", "a.md")
+
+    assert (code, out, err) == (0, f"{head(vault)[:7]} add a\n", "")
+    assert (changed(vault), origin_head(origin)) == (["a.md"], head(vault))
+
+
+def test_the_path_counts_towards_the_limit(tmp_path, runner):
+    vault, _, home = setup_vault(tmp_path)
+    old = head(vault)
+    name = "sub/caf\u00e9.md"
+    (vault / "sub").mkdir()
+    (vault / name).write_text("x" * 1988 + "\n" + "x" * 1989 + "\n")
+
+    code, out, err = runner(vault, home, "-m", "add", "--", name)
+
+    assert (code, out, err) == (1, "", f"{name}:2: 1989 bytes\n{LONG_ADVICE}")
+    assert head(vault) == old
+
+
+def test_a_move_to_a_longer_path_can_make_a_line_too_long(tmp_path, runner):
+    vault, _, home = setup_vault(tmp_path)
+    commit_notes(vault, {"a.md": "x" * 1996 + "\n"})
+    old = head(vault)
+    (vault / "a.md").rename(vault / "ab.md")
+
+    code, out, err = runner(vault, home, "-m", "move", "--", "a.md", "ab.md")
+
+    assert (code, out, err) == (1, "", f"ab.md:1: 1996 bytes\n{LONG_ADVICE}")
+    assert head(vault) == old
+
+
+def test_every_long_line_of_every_note_is_named(tmp_path, runner):
+    vault, _, home = setup_vault(tmp_path)
+    old = head(vault)
+    names = ["a fine.md", "b caf\u00e9 [1].md", "sub/c.md", "z fine.md"]
+    texts = ["fine\n", f"{LONG}\nok\n{LONG}y\n", f"ok\n{LONG}\n", "fine\n"]
+    (vault / "sub").mkdir()
+    for name, text in zip(names, texts):
+        (vault / name).write_text(text)
+
+    paths = [str(vault / name) for name in names]
+    code, out, err = runner(vault, home, "-m", "add", "--", *paths, cwd=home)
+
+    assert (code, out, err) == (
+        1,
+        "",
+        "b caf\u00e9 [1].md:1: 2001 bytes\n"
+        "b caf\u00e9 [1].md:3: 2002 bytes\n"
+        f"sub/c.md:2: 2001 bytes\n{LONG_ADVICE}",
+    )
+    assert head(vault) == old
+
+
+def test_only_new_long_lines_count(tmp_path, runner):
+    vault, _, home = setup_vault(tmp_path)
+    commit_notes(vault, {"a.md": f"# A\n{LONG}\nend\n"})
+
+    (vault / "a.md").write_text(f"# A\n\nmore\n{LONG}\nend\n")
+    code, _, err = runner(vault, home, "-m", "more", "--", "a.md")
+    assert (code, err, changed(vault)) == (0, "", ["a.md"])
+
+    old = head(vault)
+    (vault / "a.md").write_text(f"# A\n\nmore\n{LONG}!\nend\n")
+    code, out, err = runner(vault, home, "-m", "edit", "--", "a.md")
+    assert (code, out, err) == (1, "", f"a.md:4: 2002 bytes\n{LONG_ADVICE}")
+    assert head(vault) == old
+
+    (vault / "a.md").unlink()
+    code, _, err = runner(vault, home, "-m", "drop", "--", "a.md")
+    assert (code, err, changed(vault)) == (0, "", ["a.md"])
+
+
+@pytest.mark.parametrize(
+    "before,refused",
+    [("projects/a.md", False), ("skipped/a.md", True), ("projects/a.txt", True)],
+)
+def test_moved_note_with_an_old_long_line(tmp_path, runner, before, refused):
+    vault, _, home = setup_vault(tmp_path)
+    commit_notes(vault, {".lumenignore": "skipped/\n", before: f"# A\n{LONG}\nend\n"})
+    old = head(vault)
+    (vault / "archive").mkdir()
+    (vault / before).rename(vault / "archive/b.md")
+
+    code, _, err = runner(vault, home, "-m", "move", "--", before, "archive/b.md")
+
+    if refused:
+        assert (code, err) == (1, f"archive/b.md:2: 2001 bytes\n{LONG_ADVICE}")
+        assert head(vault) == old
+    else:
+        assert (code, err) == (0, "")
+        assert changed(vault) == ["archive/b.md", before]
+
+
+def test_notes_the_search_skips_are_not_checked(tmp_path, runner):
+    vault, _, home = setup_vault(tmp_path)
+    commit_notes(
+        vault,
+        {
+            ".gitignore": "private.md\n",
+            ".lumenignore": "# left out\nskipped/\nbacklog.md\n",
+            "private.md": "short\n",
+        },
+    )
+    skipped = ["backlog.md", "data.txt", "private.md", "skipped/a.md"]
+    (vault / "skipped").mkdir()
+    for name in [*skipped, "read.md"]:
+        (vault / name).write_text(f"{LONG}\n")
+
+    code, _, err = runner(vault, home, "-m", "x", "--", *skipped, "read.md")
+    assert (code, err) == (1, f"read.md:1: 2001 bytes\n{LONG_ADVICE}")
+
+    code, _, err = runner(vault, home, "-m", "x", "--", *skipped)
+    assert (code, err, changed(vault)) == (0, "", skipped)
+
+
+def test_another_sessions_long_line_does_not_block(tmp_path, runner):
+    vault, _, home = setup_vault(tmp_path)
+    (vault / "theirs.md").write_text(f"{LONG}\n")
+    git(vault, "add", "theirs.md")
+    (vault / "mine.md").write_text("mine\n")
+
+    code, _, err = runner(vault, home, "-m", "mine", "--", "mine.md")
+
+    assert (code, err, changed(vault)) == (0, "", ["mine.md"])
+    assert staged(vault) == ["theirs.md"]
+
+
+def test_long_line_written_by_the_hook_is_refused(tmp_path, runner):
+    vault, _, home = setup_vault(tmp_path)
+    old = head(vault)
+    set_hook(vault, f"#!/bin/sh\necho {LONG} >> a.md\n")
+    (vault / "a.md").write_text("a\n")
+
+    code, _, err = runner(vault, home, "-m", "add a", "--", "a.md")
+
+    assert (code, err) == (1, f"a.md:2: 2001 bytes\n{LONG_ADVICE}")
+    assert head(vault) == old
+
+
+@pytest.mark.parametrize(
+    "step,status", [("diff-tree", 1), ("check-ignore", 128), ("cat-file blob", 1)]
+)
+def test_a_failing_check_commits_nothing(tmp_path, monkeypatch, capfd, step, status):
+    vault, origin, home = setup_vault(tmp_path)
+    old = head(vault)
+    (vault / "a.md").write_text("fine\n")
+    real = shutil.which("git")
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    fake = folder / "git"
+    fake.write_text(
+        f'#!/bin/sh\ncase "$*" in *"{step}"*) echo "fatal: {step}" >&2; exit {status};; esac\n'
+        f'exec {real} "$@"\n'
+    )
+    fake.chmod(0o755)
+
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+        with pytest.raises(subprocess.CalledProcessError) as failure:
+            run_in_process(vault, home, patch, capfd, "-m", "add a", "--", "a.md")
+
+    assert failure.value.returncode == status
+    assert capfd.readouterr().err == f"fatal: {step}\n"
+    assert (head(vault), origin_head(origin)) == (old, old)
