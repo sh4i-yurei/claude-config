@@ -803,6 +803,21 @@ def test_only_new_long_lines_count(tmp_path, runner):
     assert (code, err, changed(vault)) == (0, "", ["a.md"])
 
 
+def test_an_old_long_line_passes_only_in_its_own_note(tmp_path, monkeypatch, capfd):
+    vault, _, home = setup_vault(tmp_path)
+    commit_notes(vault, {"a.md": f"{LONG}\n", "b.md": "b\n"})
+    old = head(vault)
+    (vault / "a.md").write_text(f"{LONG}\nmore\n")
+    (vault / "b.md").write_text(f"b\n{LONG}\n")
+
+    code, out, err = run_in_process(
+        vault, home, monkeypatch, capfd, "-m", "copy", "--", "a.md", "b.md"
+    )
+
+    assert (code, out, err) == (1, "", f"b.md:2: 2001 bytes\n{LONG_ADVICE}")
+    assert head(vault) == old
+
+
 @pytest.mark.parametrize(
     "before,refused",
     [("projects/a.md", False), ("skipped/a.md", True), ("projects/a.txt", True)],
