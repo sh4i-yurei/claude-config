@@ -536,19 +536,19 @@
   reason: The mutated check value is falsy just like False, so the same branch and public result follow.
 - mutant: tools.vault_commit.x_main__mutmut_156
   reason: The mutated check value is falsy just like False, so the same branch and public result follow.
-- mutant: tools.vault_commit.x_main__mutmut_268
+- mutant: tools.vault_commit.x_main__mutmut_285
   reason: The mutated check value is falsy just like False, so the same branch and public result follow.
-- mutant: tools.vault_commit.x_main__mutmut_297
+- mutant: tools.vault_commit.x_main__mutmut_314
   reason: The mutated check value is falsy just like False, so the same branch and public result follow.
-- mutant: tools.vault_commit.x_main__mutmut_316
+- mutant: tools.vault_commit.x_main__mutmut_333
   reason: The mutated check value is falsy just like False, so the same branch and public result follow.
-- mutant: tools.vault_commit.x_main__mutmut_319
+- mutant: tools.vault_commit.x_main__mutmut_336
   reason: A refused git push prints the same stderr with or without -q, and a successful push's stderr is captured and never printed.
 - mutant: tools.vault_commit.x__paths__mutmut_47
   reason: This flag changes only Git output that the command captures and discards; the command result is unchanged.
 - mutant: tools.vault_commit.x_main__mutmut_59
   reason: This flag changes only Git output that the command captures and discards; the command result is unchanged.
-- mutant: tools.vault_commit.x_main__mutmut_300
+- mutant: tools.vault_commit.x_main__mutmut_317
   reason: This flag changes only Git output that the command captures and discards; the command result is unchanged.
 - mutant: tools.vault_commit.x__git__mutmut_21
   reason: Git hook run sends the hook's stdout and stderr to git's own stderr, so its stdout is always empty and capturing it changes nothing.
