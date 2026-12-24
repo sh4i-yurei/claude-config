@@ -1,0 +1,352 @@
+"""A stand-in for `gh api graphql` that keeps one project board in memory.
+
+It parses and checks each request against GitHub's own names and types, so a query that GitHub
+would refuse is refused here too, and the tests never depend on how a query is written.
+"""
+
+import itertools
+import json
+import subprocess
+
+from graphql import GraphQLError, OperationType, build_schema, graphql_sync
+
+SCHEMA = build_schema(
+    """
+    scalar URI
+    scalar DateTime
+    enum ProjectV2ItemArchivedState { ARCHIVED NOT_ARCHIVED }
+    enum ProjectV2FieldType { TITLE TEXT SINGLE_SELECT }
+    enum IssueState { OPEN CLOSED }
+    enum IssueStateReason { REOPENED NOT_PLANNED COMPLETED DUPLICATE }
+    interface Actor { login: String! }
+    type User implements Actor & ProjectV2Owner { login: String! projectV2(number: Int!): ProjectV2 }
+    interface ProjectV2Owner { projectV2(number: Int!): ProjectV2 }
+    interface RepositoryOwner { login: String! }
+    type Organization implements ProjectV2Owner & RepositoryOwner {
+      login: String! projectV2(number: Int!): ProjectV2
+    }
+    interface UniformResourceLocatable { url: URI! }
+    interface ProjectV2FieldCommon { id: ID! name: String! dataType: ProjectV2FieldType! }
+    type ProjectV2Field implements ProjectV2FieldCommon {
+      id: ID! name: String! dataType: ProjectV2FieldType!
+    }
+    type ProjectV2SingleSelectField implements ProjectV2FieldCommon {
+      id: ID! name: String! dataType: ProjectV2FieldType!
+      options: [ProjectV2SingleSelectFieldOption!]!
+    }
+    type ProjectV2SingleSelectFieldOption { id: String! name: String! }
+    union ProjectV2FieldConfiguration = ProjectV2Field | ProjectV2SingleSelectField
+    type FieldConnection { nodes: [ProjectV2FieldConfiguration] }
+    type PageInfo { hasNextPage: Boolean! endCursor: String }
+    type ItemConnection { pageInfo: PageInfo! nodes: [ProjectV2Item] }
+    type ProjectV2 {
+      id: ID! public: Boolean! viewerCanUpdate: Boolean!
+      fields(first: Int): FieldConnection!
+      items(
+        first: Int, after: String,
+        archivedStates: [ProjectV2ItemArchivedState] = [ARCHIVED, NOT_ARCHIVED]
+      ): ItemConnection!
+    }
+    type ProjectV2ItemFieldSingleSelectValue { name: String }
+    type ProjectV2ItemFieldTextValue { text: String }
+    union ProjectV2ItemFieldValue =
+      ProjectV2ItemFieldSingleSelectValue | ProjectV2ItemFieldTextValue
+    type Repository { nameWithOwner: String! }
+    type DraftIssue { id: ID! title: String! body: String! creator: Actor }
+    type Issue implements UniformResourceLocatable {
+      id: ID! url: URI! number: Int! state: IssueState! repository: Repository!
+      stateReason(enableDuplicate: Boolean = false): IssueStateReason
+    }
+    type PullRequest implements UniformResourceLocatable {
+      id: ID! url: URI! number: Int! repository: Repository!
+    }
+    union ProjectV2ItemContent = DraftIssue | Issue | PullRequest
+    type ProjectV2Item {
+      id: ID! isArchived: Boolean! createdAt: DateTime! content: ProjectV2ItemContent
+      fieldValueByName(name: String!): ProjectV2ItemFieldValue
+    }
+    type Query {
+      viewer: User!
+      repositoryOwner(login: String!): Organization
+      resource(url: URI!): UniformResourceLocatable
+    }
+    input AddProjectV2DraftIssueInput { projectId: ID! title: String! body: String }
+    input AddProjectV2ItemByIdInput { projectId: ID! contentId: ID! }
+    input UnarchiveProjectV2ItemInput { projectId: ID! itemId: ID! }
+    input UpdateProjectV2DraftIssueInput { draftIssueId: ID! title: String body: String }
+    input ClearProjectV2ItemFieldValueInput { projectId: ID! itemId: ID! fieldId: ID! }
+    input ProjectV2FieldValue { text: String singleSelectOptionId: String }
+    input UpdateProjectV2ItemFieldValueInput {
+      projectId: ID! itemId: ID! fieldId: ID! value: ProjectV2FieldValue!
+    }
+    type AddProjectV2DraftIssuePayload { clientMutationId: String projectItem: ProjectV2Item }
+    type AddProjectV2ItemByIdPayload { clientMutationId: String item: ProjectV2Item }
+    type Payload { clientMutationId: String }
+    type Mutation {
+      addProjectV2DraftIssue(input: AddProjectV2DraftIssueInput!): AddProjectV2DraftIssuePayload
+      addProjectV2ItemById(input: AddProjectV2ItemByIdInput!): AddProjectV2ItemByIdPayload
+      unarchiveProjectV2Item(input: UnarchiveProjectV2ItemInput!): Payload
+      updateProjectV2DraftIssue(input: UpdateProjectV2DraftIssueInput!): Payload
+      updateProjectV2ItemFieldValue(input: UpdateProjectV2ItemFieldValueInput!): Payload
+      clearProjectV2ItemFieldValue(input: ClearProjectV2ItemFieldValueInput!): Payload
+    }
+    """
+)
+STATUSES = ("Backlog", "Ready", "In progress", "Blocked", "Waiting on me", "Done")
+BOT = "board-bot"
+TEXT_FIELDS = ("Asks", "Outcome")
+
+
+class FakeGitHub:
+    def __init__(self):
+        self.login = BOT
+        self.owner = "sh4i-yurei"
+        self.number = 1
+        self.public = False
+        self.can_update = True
+        self.statuses = list(STATUSES)
+        self.text_fields = dict.fromkeys(TEXT_FIELDS, "TEXT")
+        self.items = []
+        self.issues = {}
+        self.ids = itertools.count(1)
+        self.requests = []
+        self.mutations = []
+        self.events = []
+        self.refuse = {}
+        self.built_in_status = None
+
+    # What a test puts on the board, and what it reads back.
+
+    def draft(self, body, status=None, title="Title", creator=BOT, day=1, **fields):
+        number = next(self.ids)
+        content = {
+            "__typename": "DraftIssue",
+            "id": f"draft-{number}",
+            "title": title,
+            "body": body,
+            "creator": creator and {"__typename": "User", "login": creator},
+        }
+        return self._item(number, content, status, day, fields)
+
+    def issue(self, name, state="OPEN", reason=None, kind="Issue"):
+        repository, number = name.split("#")
+        self.issues[name] = {
+            "__typename": kind,
+            "id": f"issue-{name}",
+            "url": f"https://github.com/{repository}/issues/{number}",
+            "number": int(number),
+            "state": state,
+            "reason": reason,
+            "stateReason": lambda info, enableDuplicate: (
+                "COMPLETED" if reason == "DUPLICATE" and not enableDuplicate else reason
+            ),
+            "repository": {"nameWithOwner": repository},
+        }
+        return self.issues[name]
+
+    def issue_card(self, name, status=None, day=1, state="OPEN", reason=None, **fields):
+        issue = self.issue(name, state, reason)
+        return self._item(next(self.ids), issue, status, day, fields)
+
+    def _item(self, number, content, status, day, fields):
+        item = {
+            "id": f"item-{number}",
+            "isArchived": fields.pop("archived", False),
+            "createdAt": f"2026-12-{day:02}T00:00:00Z",
+            "content": content,
+            "values": {"Status": status, **fields},
+        }
+        item["fieldValueByName"] = lambda info, name: self._value(item, name)
+        self.items.append(item)
+        return item
+
+    def cards(self):
+        """Return every card as (status, name, asks, outcome), in the board's order."""
+        return [
+            (
+                item["values"].get("Status"),
+                self.name(item["content"]),
+                item["values"].get("Asks"),
+                item["values"].get("Outcome"),
+            )
+            for item in self.items
+        ]
+
+    @staticmethod
+    def name(content):
+        if content is None or content["__typename"] == "DraftIssue":
+            return content and content["title"]
+        return f"{content['repository']['nameWithOwner']}#{content['number']}"
+
+    # The program under test starts `gh` with this.
+
+    def run(self, args, **options):
+        assert args[:3] == ["gh", "api", "graphql"]
+        assert not options.get("shell")
+        values = {}
+        flags = iter(args[3:])
+        for flag, pair in zip(flags, flags, strict=True):
+            name, _, value = pair.partition("=")
+            assert flag in ("-f", "-F")
+            values[name] = int(value) if flag == "-F" else value
+        query = values.pop("query")
+        self.requests.append(values)
+        if "mutation" in query.split("{")[0]:
+            self.mutations.append(values)
+            self.events.append("write")
+        result = graphql_sync(
+            SCHEMA, query, self, variable_values=values, middleware=[self]
+        )
+        return self._answer(args, result.formatted)
+
+    def resolve(self, following, source, info, **given):
+        """Fail one part of a request, and let its other parts go through as GitHub does."""
+        if source is self:
+            said = info.field_name
+            if info.operation.operation is OperationType.MUTATION:
+                said = json.dumps(given, ensure_ascii=False)
+            for text, message in self.refuse.items():
+                if text in said:
+                    raise GraphQLError(message)
+        return following(source, info, **given)
+
+    @staticmethod
+    def _answer(args, body):
+        failed = bool(body.get("errors"))
+        said = "\n".join(f"gh: {error['message']}" for error in body.get("errors", []))
+        return subprocess.CompletedProcess(args, int(failed), json.dumps(body), said)
+
+    # What GitHub does with a request. The names are GitHub's.
+
+    def viewer(self, info):
+        return {"login": self.login}
+
+    def repositoryOwner(self, info, login):
+        if login != self.owner:
+            return None
+        return {"__typename": "Organization", "login": login, "projectV2": self._board}
+
+    def resource(self, info, url):
+        return next((each for each in self.issues.values() if each["url"] == url), None)
+
+    def _board(self, info, number):
+        if number != self.number:
+            raise GraphQLError(
+                f"Could not resolve to a ProjectV2 with the number {number}."
+            )
+        return {
+            "id": "board",
+            "public": self.public,
+            "viewerCanUpdate": self.can_update,
+            "fields": lambda info, first: {"nodes": self._fields()[:first]},
+            "items": self._page,
+        }
+
+    def _fields(self):
+        fields = [
+            {
+                "__typename": "ProjectV2SingleSelectField"
+                if options
+                else "ProjectV2Field",
+                "id": f"field-{name}",
+                "name": name,
+                "dataType": kind,
+                "options": options,
+            }
+            for name, kind, options in (
+                ("Title", "TITLE", None),
+                (
+                    "Status",
+                    "SINGLE_SELECT",
+                    [{"id": f"option-{each}", "name": each} for each in self.statuses],
+                )
+                if self.statuses
+                else ("Title", "TITLE", None),
+                *((name, kind, None) for name, kind in self.text_fields.items()),
+            )
+        ]
+        return fields
+
+    def _page(self, info, archivedStates, first, after=None):
+        assert first <= 100
+        wanted = [
+            item
+            for item in self.items
+            if ("ARCHIVED" if item["isArchived"] else "NOT_ARCHIVED") in archivedStates
+        ]
+        start = int(after or 0)
+        end = start + first
+        return {
+            "nodes": wanted[start:end],
+            "pageInfo": {"hasNextPage": end < len(wanted), "endCursor": str(end)},
+        }
+
+    def _value(self, item, name):
+        value = item["values"].get(name)
+        if not value:
+            return None
+        if name == "Status":
+            return {"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": value}
+        return {"__typename": "ProjectV2ItemFieldTextValue", "text": value}
+
+    def _find(self, given, editing=True):
+        assert given["projectId"] == "board"
+        item = next(each for each in self.items if each["id"] == given["itemId"])
+        if editing and item["isArchived"]:
+            raise GraphQLError("The item is archived and cannot be updated.")
+        return item
+
+    def addProjectV2DraftIssue(self, info, input):
+        assert input["projectId"] == "board"
+        if not input["title"].strip() or len(input["title"]) > 1024:
+            raise GraphQLError("Title is invalid")
+        item = self.draft(
+            input["body"],
+            self.built_in_status,
+            title=input["title"],
+            creator=self.login,
+        )
+        return {"projectItem": item}
+
+    def addProjectV2ItemById(self, info, input):
+        assert input["projectId"] == "board"
+        issue = next(e for e in self.issues.values() if e["id"] == input["contentId"])
+        for item in self.items:
+            if item["content"] is issue:
+                item["isArchived"] = False
+                return {"item": item}
+        item = self._item(next(self.ids), issue, self.built_in_status, 1, {})
+        return {"item": item}
+
+    def unarchiveProjectV2Item(self, info, input):
+        self._find(input, editing=False)["isArchived"] = False
+        return {}
+
+    def updateProjectV2DraftIssue(self, info, input):
+        item = next(
+            each
+            for each in self.items
+            if each["content"] and each["content"]["id"] == input["draftIssueId"]
+        )
+        if item["isArchived"]:
+            raise GraphQLError("The item is archived and cannot be updated.")
+        item["content"].update(title=input["title"], body=input["body"])
+        return {}
+
+    def updateProjectV2ItemFieldValue(self, info, input):
+        item = self._find(input)
+        name = input["fieldId"].removeprefix("field-")
+        if name == "Status":
+            option = input["value"]["singleSelectOptionId"].removeprefix("option-")
+            assert option in self.statuses
+            item["values"]["Status"] = option
+        else:
+            text = input["value"]["text"]
+            if len(text.encode()) > 1024:
+                raise GraphQLError("Text is too long")
+            item["values"][name] = text
+        return {}
+
+    def clearProjectV2ItemFieldValue(self, info, input):
+        self._find(input)["values"][input["fieldId"].removeprefix("field-")] = None
+        return {}

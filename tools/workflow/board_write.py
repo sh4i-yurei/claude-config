@@ -1,0 +1,505 @@
+"""Reconcile one GitHub project board with cards derived from the queue."""
+
+import re
+import time
+from dataclasses import dataclass, field
+
+from issue import IssueError, graphql
+
+STATUSES = ("Backlog", "Ready", "In progress", "Blocked", "Waiting on me", "Done")
+IDENTITY = re.compile(r"(?:Work: .+ / .+|Row: \S+)")
+VARIABLE = re.compile(r"\$(\w+)")
+
+BOARD = """query($owner: String!, $number: Int!, $after: String) {
+ viewer { login }
+ repositoryOwner(login: $owner) { ... on ProjectV2Owner {
+  projectV2(number: $number) {
+   id public viewerCanUpdate
+   fields(first: 50) { nodes {
+    ... on ProjectV2FieldCommon { id name dataType }
+    ... on ProjectV2SingleSelectField { options { id name } }
+   } }
+   items(first: 100, after: $after, archivedStates: [ARCHIVED, NOT_ARCHIVED]) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+     id isArchived createdAt
+     status: fieldValueByName(name: "Status") {
+      ... on ProjectV2ItemFieldSingleSelectValue { name }
+     }
+     asks: fieldValueByName(name: "Asks") {
+      ... on ProjectV2ItemFieldTextValue { text }
+     }
+     outcome: fieldValueByName(name: "Outcome") {
+      ... on ProjectV2ItemFieldTextValue { text }
+     }
+     content {
+      __typename
+      ... on DraftIssue { id title body creator { login } }
+      ... on Issue {
+       number state stateReason(enableDuplicate: true)
+       repository { nameWithOwner }
+      }
+     }
+    }
+   }
+  }
+ } }
+}"""
+ISSUE = """query($url: URI!) { resource(url: $url) {
+ ... on Issue { id number repository { nameWithOwner } }
+} }"""
+CREATE_DRAFT = """mutation($board: ID!, $title: String!, $body: String!) {
+ add: addProjectV2DraftIssue(input: {projectId: $board, title: $title, body: $body}) {
+  projectItem { id }
+ }
+}"""
+CREATE_ISSUE = """mutation($board: ID!, $content: ID!) {
+ add: addProjectV2ItemById(input: {projectId: $board, contentId: $content}) {
+  projectItem: item { id }
+ }
+}"""
+OPERATIONS = {
+    "unarchive": "unarchiveProjectV2Item(input: {projectId: $board, itemId: $item}) { clientMutationId }",
+    "text": "updateProjectV2DraftIssue(input: {draftIssueId: $draft, title: $title, body: $body}) { clientMutationId }",
+    "status": "updateProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $statusField, value: {singleSelectOptionId: $option}}) { clientMutationId }",
+    "asks": "updateProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $asksField, value: {text: $asks}}) { clientMutationId }",
+    "outcome": "updateProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $outcomeField, value: {text: $outcome}}) { clientMutationId }",
+    "clear_asks": "clearProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $asksField}) { clientMutationId }",
+    "clear_outcome": "clearProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $outcomeField}) { clientMutationId }",
+}
+
+
+class BoardError(Exception):
+    """A required board read or write prerequisite failed."""
+
+
+@dataclass
+class Change:
+    label: str
+    differences: list
+    desired: dict
+    item_id: str = ""
+    draft_id: str = ""
+    issue_id: str = ""
+    batches: list = field(default_factory=list)
+
+
+def single_line(text):
+    return " ".join(text.split())
+
+
+def shorten(text, limit):
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def field_text(text):
+    raw = text.encode()
+    return text if len(raw) <= 1024 else raw[:1021].decode(errors="ignore") + "..."
+
+
+def asks_text(asks):
+    value = " | ".join(asks)
+    if len(asks) > 1:
+        value = f"{len(asks)} asks: {value}"
+    return field_text(value)
+
+
+def key_for(card):
+    return f"Work: {card.name}" if card.project else f"Row: {card.name}"
+
+
+def desired_draft(card, issue_missing=""):
+    lines = [
+        key_for(card),
+        f"Status: {card.status}",
+        "",
+        shorten(card.summary, 1000),
+    ]
+    if card.detail:
+        lines.append("Note: " + shorten(card.detail.removeprefix(", "), 1000))
+    if issue_missing:
+        lines.append(f"Note: issue {issue_missing} wasn't found")
+    lines.extend(f"Asks: {text}" for text in card.asks)
+    return {
+        "status": card.status,
+        "asks": asks_text(card.asks),
+        "outcome": "",
+        "title": shorten(card.name if card.project else card.summary, 200),
+        "body": "\n".join(lines),
+    }
+
+
+def desired_issue(status, asks="", outcome=""):
+    return {"status": status, "asks": asks, "outcome": outcome, "title": "", "body": ""}
+
+
+def read_board(owner, number):
+    items = []
+    cursor = None
+    while True:
+        data = graphql(BOARD, owner=owner, number=number, after=cursor)["data"]
+        board = (data["repositoryOwner"] or {}).get("projectV2")
+        if board is None:
+            raise BoardError(f"no board {number} of {owner} can be read")
+        page = board["items"]
+        items.extend(page["nodes"])
+        if not page["pageInfo"]["hasNextPage"]:
+            return data["viewer"]["login"], board, items
+        cursor = page["pageInfo"]["endCursor"]
+
+
+def problems_with(board):
+    fields = {entry["name"]: entry for entry in board["fields"]["nodes"] if entry}
+    options = {
+        option["name"] for option in fields.get("Status", {}).get("options") or []
+    }
+    problems = [f"no {name} column" for name in STATUSES if name not in options]
+    problems += [
+        f"no text field {name}"
+        for name in ("Asks", "Outcome")
+        if fields.get(name, {}).get("dataType") != "TEXT"
+    ]
+    if board["public"]:
+        problems.append("it is public")
+    return problems
+
+
+def lookup_issue(repository, number):
+    url = f"https://github.com/{repository}/issues/{number}"
+    found = graphql(ISSUE, url=url)["data"]["resource"]
+    if not found or found.get("number") != number:
+        return ""
+    return (
+        found["id"]
+        if found["repository"]["nameWithOwner"].lower() == repository.lower()
+        else ""
+    )
+
+
+def current(node, name):
+    value = node[name] or {}
+    return value.get("name" if name == "status" else "text") or ""
+
+
+def differences(node, desired):
+    said, operations = [], []
+    if node["isArchived"]:
+        said.append("was archived")
+        operations.append("unarchive")
+    actual_status = current(node, "status")
+    if actual_status != desired["status"]:
+        said.append(f"was {actual_status}" if actual_status else "had no status")
+    content = node["content"]
+    if desired["body"] and (
+        content["title"],
+        content["body"].replace("\r\n", "\n"),
+    ) != (desired["title"], desired["body"]):
+        said.append("text")
+        operations.append("text")
+    for name in ("asks", "outcome"):
+        if current(node, name) != desired[name]:
+            said.append(name)
+            operations.append(name if desired[name] else f"clear_{name}")
+    if actual_status != desired["status"]:
+        operations.append("status")
+    return said, operations
+
+
+class Plan:
+    def __init__(self, board_name, repositories, bot):
+        self.repositories = [
+            repo for repo, name in repositories.items() if name == board_name
+        ]
+        self.bot = bot
+        self.changes = []
+        self.left = []
+        self.right = 0
+        self.duplicates = []
+
+    def repository(self, short_name):
+        return next(
+            repo for repo in self.repositories if repo.partition("/")[2] == short_name
+        )
+
+    def collect(self, nodes):
+        drafts, issues = {}, {}
+        for node in sorted(nodes, key=lambda n: (n["createdAt"], n["id"])):
+            content = node["content"] or {"__typename": "Unreadable"}
+            kind = content["__typename"]
+            if kind == "Issue":
+                repo = content["repository"]["nameWithOwner"]
+                if repo in self.repositories:
+                    issues[repo, content["number"]] = node
+            elif (
+                kind == "DraftIssue"
+                and (content["creator"] or {}).get("login") == self.bot
+            ):
+                key = single_line(content["body"].partition("\n")[0])
+                if IDENTITY.fullmatch(key):
+                    if key in drafts:
+                        self.duplicates.append((key, node))
+                    else:
+                        drafts[key] = node
+                else:
+                    self.left.append(
+                        f"{single_line(content['title'])}: its first line doesn't say which work it is"
+                    )
+        return drafts, issues
+
+    def compare(self, label, node, desired, split_outcome=False):
+        said, operations = differences(node, desired)
+        if not operations:
+            self.right += 1
+            return
+        batches = [operations]
+        if split_outcome and "outcome" in operations:
+            operations.remove("outcome")
+            batches.insert(0, ["outcome"])
+        self.changes.append(
+            Change(
+                label,
+                said,
+                desired,
+                item_id=node["id"],
+                draft_id=(node["content"] or {}).get("id", ""),
+                batches=batches,
+            )
+        )
+
+    def create(self, label, desired, issue_id=""):
+        operations = ["status"]
+        if desired["asks"]:
+            operations.insert(0, "asks")
+        self.changes.append(
+            Change(
+                label, ["new card"], desired, issue_id=issue_id, batches=[operations]
+            )
+        )
+
+    def active(self, card, drafts, issues):
+        missing = ""
+        if card.issue:
+            repo, number = card.issue
+            full = self.repository(repo)
+            key = (full, number)
+            label = f"{card.status}: {card.name} ({card.kind})"
+            wanted = desired_issue(card.status, asks_text(card.asks))
+            if key in issues:
+                self.compare(label, issues[key], wanted)
+                return key
+            issue_id = lookup_issue(full, number)
+            if issue_id:
+                self.create(label, wanted, issue_id)
+                return key
+            missing = card.kind
+        wanted = desired_draft(card, missing)
+        label = f"{card.status}: {card.name} (draft)"
+        old = drafts.pop(key_for(card), None)
+        if old:
+            self.compare(label, old, wanted)
+        elif card.due:
+            self.create(label, wanted)
+        return None
+
+    def hold(self, name):
+        self.left.append(f"{name}: it has a row that isn't placed")
+
+    def finish_draft(self, key, node, elsewhere, ended):
+        if node["isArchived"]:
+            return
+        kind, _, name = key.partition(": ")
+        where = elsewhere.get(key)
+        if kind == "Row":
+            reason = "This row no longer needs a card here."
+        elif where:
+            reason = f"Its card is now {where}."
+        else:
+            reason = "No open row names this work any more."
+        body = f"{key}\nStatus: Done\n\n{reason}"
+        known = (
+            current(node, "status") == "Done"
+            and node["content"]["body"].replace("\r\n", "\n") == body
+        )
+        outcome = current(node, "outcome") if known else ""
+        if not known and kind == "Work" and not where:
+            end = ended(*name.split(" / ", 1))
+            if end == "held":
+                self.hold(name)
+                return
+            if end == "dropped":
+                outcome = "Dropped"
+        desired = {
+            "status": "Done",
+            "asks": "",
+            "outcome": outcome,
+            "title": node["content"]["title"],
+            "body": body,
+        }
+        self.compare(
+            f"Done: {name} (draft)", node, desired, split_outcome=bool(outcome)
+        )
+
+    def finish_duplicate(self, key, node):
+        if node["isArchived"]:
+            return
+        content = node["content"]
+        desired = {
+            "status": "Done",
+            "asks": "",
+            "outcome": "",
+            "title": content["title"],
+            "body": f"{key}\nStatus: Done\n\nAn older card stands for this work.",
+        }
+        self.compare(f"Done: {key.partition(': ')[2]} (second draft)", node, desired)
+
+    def idle_issue(self, key, node):
+        if node["isArchived"]:
+            return
+        content = node["content"]
+        if content["state"] == "CLOSED":
+            desired = desired_issue(
+                "Done",
+                outcome="Dropped" if content["stateReason"] == "NOT_PLANNED" else "",
+            )
+        else:
+            status = current(node, "status")
+            desired = desired_issue(
+                status if status in ("Backlog", "Ready") else "Backlog"
+            )
+        short = f"{key[0].partition('/')[2]}#{key[1]}"
+        self.compare(f"{desired['status']}: {short}", node, desired)
+
+
+def make_plan(board_name, repositories, bot, nodes, cards, held, ended):
+    plan = Plan(board_name, repositories, bot)
+    drafts, issues = plan.collect(nodes)
+    elsewhere, used = {}, set()
+    for card in cards:
+        if card.board != board_name:
+            elsewhere[key_for(card)] = f"on the {card.board} board"
+            continue
+        issue = plan.active(card, drafts, issues)
+        if issue:
+            used.add(issue)
+            elsewhere[key_for(card)] = f"issue {card.kind}"
+    for key, node in drafts.items():
+        if key in held:
+            plan.hold(key.partition(": ")[2])
+        else:
+            plan.finish_draft(key, node, elsewhere, ended)
+    for key, node in plan.duplicates:
+        plan.finish_duplicate(key, node)
+    for key, node in sorted(issues.items()):
+        if key in used:
+            continue
+        short = f"{key[0].partition('/')[2]}#{key[1]}"
+        if short in held:
+            plan.hold(short)
+        else:
+            plan.idle_issue(key, node)
+    return plan
+
+
+class Writer:
+    def __init__(self, board):
+        fields = {entry["name"]: entry for entry in board["fields"]["nodes"] if entry}
+        self.options = {
+            option["name"]: option["id"] for option in fields["Status"]["options"]
+        }
+        self.values = {
+            "board": board["id"],
+            "statusField": fields["Status"]["id"],
+            "asksField": fields["Asks"]["id"],
+            "outcomeField": fields["Outcome"]["id"],
+        }
+        self.started = False
+
+    def request(self, query, variables):
+        if self.started:
+            time.sleep(1)
+        self.started = True
+        return graphql(query, **variables)["data"]
+
+    def apply(self, change):
+        values = {
+            **self.values,
+            "item": change.item_id,
+            "draft": change.draft_id,
+            "content": change.issue_id,
+            "title": change.desired["title"],
+            "body": change.desired["body"],
+            "asks": change.desired["asks"],
+            "outcome": change.desired["outcome"],
+            "option": self.options[change.desired["status"]],
+        }
+        if not change.item_id:
+            if change.issue_id:
+                added = self.request(
+                    CREATE_ISSUE, {key: values[key] for key in ("board", "content")}
+                )
+            else:
+                added = self.request(
+                    CREATE_DRAFT,
+                    {key: values[key] for key in ("board", "title", "body")},
+                )
+            values["item"] = added["add"]["projectItem"]["id"]
+        for batch in change.batches:
+            fields = " ".join(f"{name}: {OPERATIONS[name]}" for name in batch)
+            names = sorted(set(VARIABLE.findall(fields)))
+            declarations = ", ".join(
+                f"${name}: {'String!' if name in ('title', 'body', 'option', 'asks', 'outcome') else 'ID!'}"
+                for name in names
+            )
+            self.request(
+                f"mutation({declarations}) {{ {fields} }}",
+                {name: values[name] for name in names},
+            )
+
+
+def sync(name, address, bot, repositories, cards, held, ended, dry_run):
+    try:
+        viewer, board, nodes = read_board(address["owner"], address["number"])
+        problems = problems_with(board)
+        if not dry_run:
+            if viewer != bot:
+                raise BoardError(f"the GitHub account is {viewer}, not {bot}")
+            if not board["viewerCanUpdate"]:
+                problems.append(f"{bot} can't change it")
+            if problems:
+                raise BoardError(f"{name} can't be written: {', '.join(problems)}")
+        plan = make_plan(name, repositories, bot, nodes, cards, held, ended)
+    except IssueError as error:
+        raise BoardError(single_line(str(error))) from error
+
+    made, failed = [], []
+    writer = None if dry_run else Writer(board)
+    rate_limited = False
+    for change in plan.changes:
+        line = f"  {change.label}: {', '.join(change.differences)}"
+        if dry_run:
+            made.append(line)
+        elif rate_limited:
+            failed.append(f"  {change.label}: not tried")
+        else:
+            try:
+                writer.apply(change)
+            except IssueError as error:
+                failed.append(f"  {change.label}: {single_line(str(error))}")
+                rate_limited = "rate limit" in str(error).lower()
+            else:
+                made.append(line)
+
+    lines = []
+    for heading, entries in (
+        ("Can't be written yet", [f"  {problem}" for problem in problems]),
+        ("Would change" if dry_run else "Changed", made),
+        ("Failed", failed),
+        ("Left alone", [f"  {entry}" for entry in plan.left]),
+    ):
+        if entries:
+            lines.extend([heading, *entries])
+    total = (
+        f"{len(made)} {'to change' if dry_run else 'changed'}, {len(failed)} failed, "
+        f"{plan.right} already right, {len(plan.left)} left alone"
+    )
+    return lines, total, not failed
