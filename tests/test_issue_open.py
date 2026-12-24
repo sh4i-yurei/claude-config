@@ -1505,5 +1505,85 @@ class IssueOpen(unittest.TestCase):
         self.assertNotEqual(edits[1][3], "PVTI_NEW")
 
 
+class Validate(unittest.TestCase):
+    FORM = {
+        "body": [
+            {"type": "markdown", "attributes": {"value": "Intro"}},
+            {"type": "input", "id": "done"},
+        ]
+    }
+
+    def data(self, **extra):
+        return {
+            "repo": REPO,
+            "kind": "feature",
+            "title": "A feature",
+            "body": {},
+            **extra,
+        }
+
+    def test_a_body_that_is_not_a_table_is_refused(self):
+        for form in (None, self.FORM):
+            with self.subTest(form=form is not None):
+                self.assertEqual(
+                    issue_tool.validate(self.data(body="text"), form),
+                    ["body must be a table"],
+                )
+
+    def test_a_markdown_field_without_an_id_is_skipped(self):
+        self.assertEqual(issue_tool.validate(self.data(), self.FORM), [])
+
+    def test_a_form_field_without_an_id_is_refused(self):
+        form = {"body": [{"type": "input"}]}
+        with self.assertRaises(issue_tool.IssueError) as raised:
+            issue_tool.validate(self.data(), form)
+        self.assertEqual(
+            str(raised.exception), "issue form contains a field without an id"
+        )
+
+    def test_a_body_value_that_is_not_text_or_a_list_is_refused(self):
+        self.assertEqual(
+            issue_tool.validate(self.data(body={"done": 1}), self.FORM),
+            ["body.done must be text or a list"],
+        )
+
+    def test_a_list_of_text_choices_is_accepted(self):
+        self.assertEqual(
+            issue_tool.validate(self.data(body={"done": ["One"]}), self.FORM), []
+        )
+
+    def test_an_empty_or_nontext_choice_is_refused(self):
+        for choice in (1, ""):
+            with self.subTest(choice=choice):
+                self.assertEqual(
+                    issue_tool.validate(
+                        self.data(body={"done": [choice]}), self.FORM
+                    ),
+                    ["body.done has an empty or nontext choice"],
+                )
+
+    def test_a_milestone_that_is_not_a_title_or_number_is_refused(self):
+        for milestone in (0, "", ["1.0"]):
+            with self.subTest(milestone=milestone):
+                self.assertEqual(
+                    issue_tool.validate(
+                        self.data(milestone=milestone), scopes=set()
+                    ),
+                    ["milestone must be a title or positive number"],
+                )
+
+    def test_blocked_by_must_be_a_nonempty_list(self):
+        self.assertEqual(
+            issue_tool.validate(self.data(blocked_by=[]), scopes=set()),
+            ["blocked_by must be a nonempty list of issue numbers"],
+        )
+
+    def test_a_bad_blocked_by_number_keeps_earlier_problems(self):
+        self.assertEqual(
+            issue_tool.validate(self.data(extra=1, blocked_by=[0]), scopes=set()),
+            ["unknown file key extra", "invalid blocked_by issue 0"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
