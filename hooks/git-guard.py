@@ -23,12 +23,21 @@ PROTECTED_BRANCHES = {"main", "master"}
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
 GUARDED_PROGRAMS = ("git", "gh", "bw", "vault-env")
 GIT, GH, BW, VAULT_ENV = GUARDED_PROGRAMS
+VAULT_ENV_SCRIPT = "vault_env.py"
 VAULT_COMMIT = "vault-commit"
+VAULT_COMMIT_SCRIPT = "vault_commit.py"
 SESSION_FILE = "bw-session"
 FALLBACK_WORD = re.compile(
     r"(?<![A-Za-z0-9_])(?:"
     + "|".join(
-        re.escape(name) for name in (*GUARDED_PROGRAMS, VAULT_COMMIT, SESSION_FILE)
+        re.escape(name)
+        for name in (
+            *GUARDED_PROGRAMS,
+            VAULT_ENV_SCRIPT,
+            VAULT_COMMIT,
+            VAULT_COMMIT_SCRIPT,
+            SESSION_FILE,
+        )
     )
     + r")(?![A-Za-z0-9_])"
 )
@@ -1583,9 +1592,9 @@ def command(node, cwd, agent, source, pipeline_input=(), candidate_args=None):
             if reason:
                 return cwd, reason
         return cwd, None
-    if name in (VAULT_ENV, "vault_env.py"):
+    if name in (VAULT_ENV, VAULT_ENV_SCRIPT):
         return cwd, "Secrets stay out of transcripts: use vault-run to fetch secrets."
-    if name in (VAULT_COMMIT, "vault_commit.py"):
+    if name in (VAULT_COMMIT, VAULT_COMMIT_SCRIPT):
         return cwd, vault_commit_problem(args[1:])
     if (
         name == BW
