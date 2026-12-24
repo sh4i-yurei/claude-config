@@ -1,9 +1,9 @@
 [Unit]
-Description=Report the week's real Claude usage to Operator (Token baseline decision 17)
+Description=Print the week's real Claude usage to the journal (Token baseline decision 17)
 Requires=dev-container.service
 After=dev-container.service
 
 [Service]
 Type=oneshot
 TimeoutStartSec=15min
-ExecStart=/usr/bin/python3 %h/Documents/claude-config/tools/token-usage/meter.py --post
+ExecStart=/usr/bin/python3 %h/Documents/claude-config/tools/token-usage/meter.py

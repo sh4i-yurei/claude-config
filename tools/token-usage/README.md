@@ -67,13 +67,28 @@ line, and projects when that pace would use the full week. It reads `weekly.json
 logger's path rule and keeps no state. `--now WHEN` sets the reporting time using an ISO 8601 date
 or date and time, and `--post` sends queue rows. Without `--post`, it only prints the report.
 
+The installed unit runs the meter without `--post` every three hours. It prints the report to the
+unit's journal and sends nothing to Operator. Read the report with:
+
+```bash
+journalctl --user -u token-meter.service
+```
+
+`--post` is for a run by hand, and that run has to be on the host. Inside the dev container there
+is no `/usr/bin/podman`, so the meter refuses there even though the container is running. A run
+with `--post` outside the 14:00 UTC hour, with no crossing in the last three hours, sends nothing,
+doesn't say so, and exits 0.
+
 With `--post`, a crossing of the pace line posts a routine row to Operator, and a crossing of 85%
 posts an urgent row. A run during the 14:00 UTC hour also posts a daily report without a nudge.
 When the log is older than 15 minutes, the report says `no live reading` and no alert is posted.
 
 The meter never starts the dev container itself. token-meter.service requires workflow-engine's
-`dev-container.service` and runs after it, so install and enable that unit first, as
-workflow-engine's own instructions say. Then, from the repository root, install the user timer by
+`dev-container.service` and runs after it, although a run without `--post` doesn't use the
+container. That way, adding `--post` back to the unit can't make the meter start the container
+itself. The consequence is that systemd starts `dev-container.service` if it is down, and doesn't
+run the meter if that fails. So install and enable that unit first, as workflow-engine's own
+instructions say. Then, from the repository root, install the user timer by
 hand:
 
 ```bash
@@ -86,15 +101,17 @@ systemctl --user enable --now token-meter.timer
   its modification time, while usage in a session that renders nothing is unseen. The reported
   reading is therefore a lower bound on current usage.
 - A crossing can be missed if the log is stale as usage crosses a mark and goes live more than
-  three hours later. The earlier reading is then already over the mark, so no alert is posted;
-  the daily row's `no live reading` is the only sign while the log remains stale.
+  three hours later. The earlier reading is then already over the mark, so no run reports the
+  crossing: the printed `crossed ... since` lines and the posted rows use the same three-hour
+  comparison. While the log remains stale, every printed report says `no live reading`, and with
+  `--post` the daily row says it too.
 - Before posting, the meter asks podman whether the dev container is running. A run made while
   the container is down posts nothing: it prints the report, says `dev container isn't running:
   not posting` with the reason, and exits 1.
-- Nothing reaches Operator when the meter refuses. Posting needs the container anyway, so the
-  unit goes failed and the report is only in the journal.
-- The check and the posts aren't atomic. If the container stops in the moment between the check
-  and a later row, that row's `distrobox enter dev` can still start it.
+- A run with `--post` that refuses tells nobody but the person who ran it, through its message
+  and exit code 1.
+- In a run with `--post`, the check and the posts aren't atomic. If the container stops in the
+  moment between the check and a later row, that row's `distrobox enter dev` can still start it.
 
 ## Limits
 - The characters-per-token rates were fitted on 2026-10-01 against Opus 5 and Codex's tokenizers.
