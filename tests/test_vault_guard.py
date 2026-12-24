@@ -1952,6 +1952,19 @@ class VaultGuardInProcessTests(VaultGuardTests):
                                 )
                             elif label == "queue tags":
                                 expected = "Every queue task carries a project: tag and an item: tag, so it can be found by project and item (OpenRig team decision 16)."
+                            elif label.startswith("workflow scope "):
+                                verb, missing = label.removeprefix(
+                                    "workflow scope "
+                                ).split()
+                                needs, fix = {
+                                    "both": (
+                                        "a project and an item",
+                                        "--project <project> and item:<item> in --tags",
+                                    ),
+                                    "project": ("a project", "--project <project>"),
+                                    "item": ("an item", "item:<item> in --tags"),
+                                }[missing]
+                                expected = f"rig workflow {verb} is missing {needs}, so the build's queue rows can't be found by project and item: add {fix} (OpenRig team decision 16)."
                             elif label == "send verify":
                                 expected = "rig send needs --verify, which checks that the message left the seat's input box and presses one checked Enter if it didn't: rig send --verify <address> \"<one line>\" (OpenRig team decision 13)."
                             elif label == "codex reuse":
