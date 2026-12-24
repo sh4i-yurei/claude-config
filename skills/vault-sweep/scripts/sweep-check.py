@@ -135,9 +135,6 @@ def check_correctness(add) -> None:
         )
         return
     for it in items:
-        # Inbox items have no expiry — see memory. Everything else check.py says, we say.
-        if "sitting in the inbox" in it["message"]:
-            continue
         add("correctness", it["path"], f"[{it['severity']}] {it['message']}")
 
 
