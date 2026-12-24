@@ -79,9 +79,11 @@ first gets tested.
 
 ## When to delete instead
 
-Not everything captured deserves a home. An idea that's been sitting for three
-weeks and still doesn't connect to anything is usually telling you something.
-Say so and offer to drop it rather than filing it somewhere it will never be read.
+Most inbox notes are work Mark wants to do, so a note's age is never a reason to file or
+drop it. An old note that nobody has started stays in the inbox.
+
+Offer to delete a note when it is a to-do that has been done and its reasoning isn't
+worth reading again, and delete one when he says he no longer wants it.
 
 ## Before writing
 
@@ -106,9 +108,5 @@ is whether the *reasoning* is worth reading now the work is over.
 
 Filing is a separate task from capturing. It happens when Mark asks for a triage, and
 nothing schedules it; the session brief shows how many items are waiting. A triage
-reads the inbox and gives every item a disposition — filed, turned into a project, or
-dropped.
-
-An item that has sat for three weeks and still connects to nothing is telling you
-something. Say so and offer to drop it, rather than filing it somewhere it will
-never be read.
+reads the inbox and gives every item a disposition: filed, turned into a project, dropped
+for one of the reasons above, or left where it is because Mark still wants it done.

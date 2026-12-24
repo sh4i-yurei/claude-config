@@ -1,6 +1,6 @@
 ---
 name: vault-health
-description: Checks Mark's Obsidian vault at ~/Documents/Second_Brain for broken links, duplicate basenames, missing or invalid frontmatter, forgotten inbox items, secrets accidentally pasted into notes, and drift between a project note and what actually happened. Use this when he asks whether the vault is healthy, tidy, consistent or drifting, after any batch of note edits or a migration, after renaming or moving notes, before adding a new convention, or whenever something in the vault seems off. Also use it periodically during long vault work — the cost of running it is seconds and the cost of silent drift is a knowledge base nobody trusts.
+description: Checks Mark's Obsidian vault at ~/Documents/Second_Brain for broken links, duplicate basenames, missing or invalid frontmatter, secrets accidentally pasted into notes, and drift between a project note and what actually happened. Use this when he asks whether the vault is healthy, tidy, consistent or drifting, after any batch of note edits or a migration, after renaming or moving notes, before adding a new convention, or whenever something in the vault seems off. Also use it periodically during long vault work — the cost of running it is seconds and the cost of silent drift is a knowledge base nobody trusts.
 ---
 
 # Vault health
@@ -23,8 +23,8 @@ It covers three things.
 **Conventions.** Duplicate basenames (which make `[[wikilinks]]` ambiguous), buildlogs
 using bare `log.md` instead of `<slug>-log.md`, notes with no frontmatter or an unknown
 `type`, `status`/`post`/`genre` values outside the allowed set, a `title:` field that
-should not exist, reference notes not updated in six months, inbox items older than
-three weeks, and anything resembling a key or token pasted into a note.
+should not exist, reference notes not updated in six months, and anything resembling a
+key or token pasted into a note.
 
 **Links.** Every `[[wikilink]]` and `![[embed]]` resolves to a real file. Comments,
 fenced code and inline code are stripped first, because documentation *about* links is
