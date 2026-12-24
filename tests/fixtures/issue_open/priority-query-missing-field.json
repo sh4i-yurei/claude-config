@@ -1,0 +1,27 @@
+{
+  "data": {
+    "repositoryOwner": {
+      "projectV2": {
+        "id": "PVT_kwHODeM_nM4BuRJD",
+        "field": null
+      }
+    }
+  },
+  "errors": [
+    {
+      "type": "NOT_FOUND",
+      "path": [
+        "repositoryOwner",
+        "projectV2",
+        "field"
+      ],
+      "locations": [
+        {
+          "line": 1,
+          "column": 130
+        }
+      ],
+      "message": "Could not resolve to a Unions::ProjectV2FieldConfiguration with the name Priority"
+    }
+  ]
+}

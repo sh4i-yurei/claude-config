@@ -85,6 +85,12 @@ if args[:1] == ["api"]:
                 if pages
                 else state.get("repository_response", fixture("repository-query"))
             )
+        elif 'field(name: "Priority")' in query and "resource(" not in query:
+            if "priority_error" in state:
+                print(json.dumps(state["priority_error"]))
+                print("gh: priority query failed", file=sys.stderr)
+                sys.exit(1)
+            result = state.get("priority_response", fixture("priority-query"))
         else:
             if "resource(" not in query:
                 print("gh: resource query missing", file=sys.stderr)

@@ -1,0 +1,26 @@
+{
+  "data": {
+    "repositoryOwner": {
+      "projectV2": {
+        "id": "PVT_kwHODeM_nM4Bo2B8",
+        "field": {
+          "id": "PVTSSF_lAHODeM_nM4Bo2B8zhnUO5M",
+          "options": [
+            {
+              "id": "3ccbee9a",
+              "name": "P1"
+            },
+            {
+              "id": "9e659860",
+              "name": "P2"
+            },
+            {
+              "id": "341e8fa9",
+              "name": "P3"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
