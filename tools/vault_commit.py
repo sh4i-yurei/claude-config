@@ -9,6 +9,12 @@ import sys
 import tempfile
 
 
+# The vault search can't cut inside a line. It embeds each piece of a note with the note's
+# path, and one piece over 2,048 tokens stops every search. A byte is never more than one
+# token, so a line and a path that fit in this many bytes together always fit.
+LINE_LIMIT = 2000
+
+
 def _git(vault, *args, env=None, check=True, capture=True):
     return subprocess.run(
         ["git", *args],
@@ -74,6 +80,61 @@ def _paths(vault, names, old):
     return relative, None
 
 
+def _git_bytes(vault, *args, given=None, harmless=0):
+    result = subprocess.run(
+        ["git", *args], cwd=vault, input=given, stdout=subprocess.PIPE
+    )
+    if result.returncode != harmless:
+        result.check_returncode()
+    return result.stdout
+
+
+def _unsearched(vault, names):
+    """Return the names that Lumen, the vault search, skips."""
+    command = ("check-ignore", "--no-index", "-z", "--stdin")
+    excludes = f"core.excludesFile={vault / '.lumenignore'}"
+    # Git exits 1 when it ignores none of them.
+    ignored = _git_bytes(
+        vault, "-c", excludes, *command, given=b"\0".join(names), harmless=1
+    )
+    return set(ignored.split(b"\0"))
+
+
+def _long_lines(vault, old, new):
+    """Name each over-long line that `new` adds to a note the vault search reads."""
+    fields = iter(
+        _git_bytes(vault, "diff-tree", "-r", "-M", "-z", old, new).split(b"\0")
+    )
+    changes = []
+    for entry in fields:
+        if entry:
+            _, _, before, after, status = entry.split()
+            source = next(fields)
+            name = next(fields) if status.startswith(b"R") else source
+            changes.append((before, source, after, name))
+    names = {path for _, source, _, name in changes for path in (source, name)}
+    unsearched = _unsearched(vault, names)
+
+    def too_long(blob, name):
+        absent = blob.count(b"0") == len(blob)
+        if absent or not name.endswith(b".md") or name in unsearched:
+            return []
+        lines = _git_bytes(vault, "cat-file", "blob", blob).split(b"\n")
+        return [
+            (number, line)
+            for number, line in enumerate(lines, 1)
+            if len(line) + len(name) > LINE_LIMIT
+        ]
+
+    found = []
+    for before, source, after, name in changes:
+        known = {line for _, line in too_long(before, source)}
+        for number, line in too_long(after, name):
+            if line not in known:
+                found.append(f"{os.fsdecode(name)}:{number}: {len(line)} bytes")
+    return found
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
@@ -127,6 +188,13 @@ def main(argv=None):
             if tree == previous_tree:
                 print("nothing to commit in those paths")
                 return 0
+            long_lines = _long_lines(vault, old, tree)
+            if long_lines:
+                advice = (
+                    f"a line and its file's path over {LINE_LIMIT} bytes together can "
+                    "stop every vault search: break the line up; nothing committed"
+                )
+                return _error("\n".join([*long_lines, advice]), 1)
             new = _git(
                 vault, "commit-tree", tree, "-p", old, "-m", message
             ).stdout.strip()

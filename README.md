@@ -119,6 +119,11 @@ vault-run, vault-env, git-credential-bw, secret-load, db-password, vault-item-cr
 Agents commit vault work only with `vault-commit -m MESSAGE -- PATH...` inside `dev`.
 It commits only the named paths even when other sessions have staged work.
 If the push is refused, the commit stays local for a person to sort out.
+It refuses a commit that adds or changes an over-long line in a note, and names the file and line.
+A line is over-long when it and the note's path come to more than 2,000 bytes together.
+One such line can be too long for the vault search's embedding model, and then every search fails.
+A line that was already over-long in the note passes, also when the note moves.
+So does one in a file that `.lumenignore` or `.gitignore` leaves out of the search.
 
 ```bash
 vault-commit -m "Workflow upkeep: a note" -- "10_Projects/16_Tooling/Workflow upkeep.md"
