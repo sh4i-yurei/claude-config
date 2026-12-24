@@ -1325,6 +1325,185 @@ class IssueOpen(unittest.TestCase):
         self.assertIn("not completed: set new issue Status Backlog", result.stdout)
         self.assertIn("status unavailable", result.stdout)
 
+    def priority_reads(self):
+        return [
+            call
+            for call in self.board_lookups()
+            if any('field(name: "Priority")' in arg for arg in call["args"])
+            and not any("resource(" in arg for arg in call["args"])
+        ]
+
+    def item_edits(self):
+        return [
+            (call["args"][7], call["args"][9])
+            for call in self.calls()
+            if call["args"][:2] == ["project", "item-edit"]
+        ]
+
+    def test_dry_run_with_priority_names_it_for_the_new_issue_only(self):
+        result = self.run_open(self.valid('priority = "P2"'), "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(
+            result.stdout.splitlines()[-7:],
+            [
+                "Would call: project item-add 2 --owner sh4i-yurei --url NEW_ISSUE_URL",
+                "Would call: project item-edit Status Backlog on new issue; leave Size, Estimate and Iteration empty",
+                "Would call: project item-edit Priority P2 on new issue",
+                "Would call: project item-add 2 --owner sh4i-yurei --url https://github.com/sh4i-yurei/claude-config/issues/18",
+                "Would call: project item-edit Status Backlog on stray #18",
+                "Would call: project item-add 2 --owner sh4i-yurei --url https://github.com/sh4i-yurei/claude-config/issues/12",
+                "Would call: project item-edit Status Backlog on stray #12",
+            ],
+        )
+        reads = self.priority_reads()
+        self.assertEqual(len(reads), 1)
+        self.assertIn("owner=sh4i-yurei", reads[0]["args"])
+        self.assertIn("number=2", reads[0]["args"])
+        self.assert_no_writes()
+
+    def test_dry_run_without_priority_is_unchanged(self):
+        result = self.run_open(self.valid(), "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(
+            result.stdout.splitlines()[-5],
+            "Would call: project item-edit Status Backlog on new issue; leave Priority, Size, Estimate and Iteration empty",
+        )
+        self.assertNotIn("item-edit Priority", result.stdout)
+        self.assertEqual(self.priority_reads(), [])
+
+    def test_open_sets_each_priority_on_the_new_issue_only(self):
+        status = ("PVTSSF_lAHODeM_nM4Bo2B8zhnUO3k", "f75ad846")
+        for name, option in (
+            ("P1", "3ccbee9a"),
+            ("P2", "9e659860"),
+            ("P3", "341e8fa9"),
+        ):
+            with self.subTest(name=name):
+                Path(self.env["FAKE_GH_CALLS"]).unlink(missing_ok=True)
+                result = self.run_open(self.valid(f'priority = "{name}"'))
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(
+                    self.item_edits(),
+                    [
+                        status,
+                        ("PVTSSF_lAHODeM_nM4Bo2B8zhnUO5M", option),
+                        status,
+                        status,
+                    ],
+                )
+                self.assertEqual(
+                    result.stdout.splitlines()[2:6],
+                    [
+                        "added new issue to board",
+                        "set new issue Status Backlog",
+                        f"set new issue Priority {name}",
+                        "added stray #18 to board",
+                    ],
+                )
+
+    def test_wrong_priority_is_refused_with_the_other_problems(self):
+        for value in ('"P4"', '"p1"', '""', "1", "true", '["P1"]'):
+            with self.subTest(value=value):
+                result = self.run_open(
+                    self.valid(f"priority = {value}\nunknown = 1"), "--dry-run"
+                )
+                self.assertEqual(
+                    (result.returncode, result.stdout),
+                    (
+                        2,
+                        "unknown file key unknown\npriority must be one of: P1, P2, P3\n",
+                    ),
+                )
+                self.assertEqual(self.priority_reads(), [])
+                self.assert_no_writes()
+
+    def test_board_without_the_priority_option_refuses_before_write(self):
+        answer = json.loads((FIXTURES / "priority-query.json").read_text())
+        del answer["data"]["repositoryOwner"]["projectV2"]["field"]["options"][1]
+        self.state["priority_response"] = answer
+        self.save()
+        for options in ((), ("--dry-run",)):
+            with self.subTest(options=options):
+                result = self.run_open(self.valid('priority = "P2"'), *options)
+                self.assertEqual(
+                    (result.returncode, result.stdout),
+                    (2, "project sh4i-yurei/2: no Priority P2 option\n"),
+                )
+                self.assert_no_writes()
+
+    def test_board_without_a_priority_field_refuses_before_write(self):
+        self.state["priority_error"] = json.loads(
+            (FIXTURES / "priority-query-missing-field.json").read_text()
+        )
+        self.save()
+        for options in ((), ("--dry-run",)):
+            with self.subTest(options=options):
+                result = self.run_open(self.valid('priority = "P2"'), *options)
+                self.assertEqual(
+                    (result.returncode, result.stdout),
+                    (
+                        2,
+                        "Could not resolve to a Unions::ProjectV2FieldConfiguration with the name Priority\n",
+                    ),
+                )
+                self.assert_no_writes()
+
+    def test_priority_is_read_from_the_repository_own_board(self):
+        content = self.valid('priority = "P2"').replace(
+            REPO, "sh4i-yurei/workflow-engine"
+        )
+        content = content.replace('scope = "scope:ci"\n', "")
+        result = self.run_open(content, "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(
+            [
+                [arg for arg in call["args"] if arg.startswith("number=")]
+                for call in self.priority_reads()
+            ],
+            [["number=4"]],
+        )
+
+    def test_priority_failure_is_reported_between_status_and_strays(self):
+        self.state["failure"] = {
+            "prefix": [
+                "project",
+                "item-edit",
+                "--id",
+                "PVTI_NEW",
+                "--project-id",
+                "PVT_kwHODeM_nM4Bo2B8",
+                "--field-id",
+                "PVTSSF_lAHODeM_nM4Bo2B8zhnUO5M",
+            ],
+            "message": "priority unavailable",
+        }
+        self.save()
+        result = self.run_open(self.valid('priority = "P3"'))
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(
+            result.stdout.splitlines()[1:],
+            [
+                f"completed: created https://github.com/{REPO}/issues/99 with labels type:feature, scope:ci; added new issue to board; set new issue Status Backlog",
+                "not completed: set new issue Priority P3; added stray #18 to board; set stray #18 Status Backlog; added stray #12 to board; set stray #12 Status Backlog",
+                "failed: priority unavailable",
+            ],
+        )
+
+    def test_priority_is_set_on_a_card_found_after_the_add_failed(self):
+        self.fail_board_add(
+            "item already exists", url=f"https://github.com/{REPO}/issues/99"
+        )
+        result = self.run_open(self.valid('priority = "P1"'))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        edits = [
+            call["args"]
+            for call in self.calls()
+            if call["args"][:2] == ["project", "item-edit"]
+        ]
+        self.assertEqual(edits[1][7], "PVTSSF_lAHODeM_nM4Bo2B8zhnUO5M")
+        self.assertEqual(edits[1][3], edits[0][3])
+        self.assertNotEqual(edits[1][3], "PVTI_NEW")
+
 
 if __name__ == "__main__":
     unittest.main()
