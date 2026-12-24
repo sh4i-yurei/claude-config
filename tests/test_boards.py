@@ -43,8 +43,15 @@ if "rows" not in answer:
     sys.stdout.write(answer.get("out", ""))
     sys.stderr.write(answer.get("err", ""))
     sys.exit(answer["code"])
+if "--tag" in sys.argv and "tagged_error" in answer:
+    sys.exit(answer["tagged_error"])
 limit = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else 100
 rows = answer["rows"]
+if "-a" not in sys.argv:
+    rows = [row for row in rows if row.get("state") not in ("done", "canceled")]
+for flag, tag in zip(sys.argv, sys.argv[1:]):
+    if flag == "--tag":
+        rows = [row for row in rows if tag in (row.get("tags") or [])]
 if "--full" not in sys.argv:
     rows = [{{k: v for k, v in row.items() if k != "body"}} for row in rows]
 print(json.dumps(rows[:limit]))
@@ -649,24 +656,23 @@ def test_22_projects_that_share_a_board_and_a_status_sort_by_name(queue, show):
         ("We Ask: nothing\nAsk:\nNext", "We Ask: nothing"),
         ("x" * 200, "x" * 200),
         ("x" * 201, "x" * 197 + "..."),
-        ("", None),
-        (" \n\t", None),
-        (None, None),
+        ("", "Summary 1"),
+        (" \n\t", "Summary 1"),
+        (None, "Summary 1"),
     ],
 )
 def test_23_a_card_waiting_on_me_shows_what_the_row_asks(queue, show, body, asks):
     queue.add(*alpha(), state="blocked", blockedOn="mark", body=body)
-    second = f"    Asks: {asks}\n" if asks else ""
 
     assert show()[1] == (
         "Zebra\n"
         "  Waiting on me: alpha / one (draft): Summary 1\n"
-        f"{second}"
+        f"    Asks: {asks}\n"
         "1 card, 0 too new, 0 rows not placed, 0 rows left out\n"
     )
 
 
-def test_23_only_the_row_that_decides_a_waiting_card_shows_its_ask(queue, show):
+def test_23_every_waiting_row_shows_its_ask_oldest_first(queue, show):
     queue.add(*alpha(), minutes=300)
     queue.add(*alpha(), state="blocked", blockedOn="mark", minutes=100)
     queue.add(*alpha(), state="blocked", blockedOn="mark", minutes=200)
@@ -676,6 +682,7 @@ def test_23_only_the_row_that_decides_a_waiting_card_shows_its_ask(queue, show):
         "Zebra\n"
         "  Waiting on me: alpha / one (draft): Summary 3\n"
         "    Asks: Body 3\n"
+        "    Asks: Body 2\n"
         "  In progress: alpha / run (draft): Summary 4\n"
         "2 cards, 0 too new, 0 rows not placed, 0 rows left out\n"
     )
@@ -843,7 +850,7 @@ def test_32_a_fallback_card_sorts_before_a_project_starting_with_a_digit(queue, 
         (
             ["--help"],
             (
-                "Print the board card that each piece of open work in OpenRig's queue "
+                "Print or write the board card that each piece of open work in OpenRig's queue "
                 "should have."
             ),
         ),

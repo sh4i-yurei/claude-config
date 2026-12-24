@@ -1,4 +1,4 @@
-"""Print the board card that each piece of open work in OpenRig's queue should have."""
+"""Print or write the board card that each piece of open work in OpenRig's queue should have."""
 
 import argparse
 import json
@@ -43,6 +43,8 @@ class Row:
     blocker: str
     summary: str
     body: str
+    updated: datetime
+    canceled: bool
 
     def tagged(self, kind):
         """Return the different values of the `kind:` tags that say something."""
@@ -88,9 +90,10 @@ class Card:
     kind: str
     detail: str
     summary: str
-    ask: str
+    asks: tuple
     board: str
     due: bool
+    issue: tuple | None = None
 
     @property
     def order(self):
@@ -145,13 +148,17 @@ def parse_row(raw):
         blocker=optional("blockedOn"),
         summary=optional("summary"),
         body=optional("body"),
+        updated=datetime.fromisoformat(optional("tsUpdated") or required("tsCreated")),
+        canceled="canceled" in (raw["state"], optional("closureReason")),
     )
 
 
-def read_queue():
-    """Return every team's open rows, or raise QueueError."""
+def list_rows(*filters):
+    """Read a complete queue listing with optional CLI filters."""
     try:
-        done = subprocess.run(LIST_ROWS, capture_output=True, text=True, check=False)
+        done = subprocess.run(
+            [*LIST_ROWS, *filters], capture_output=True, text=True, check=False
+        )
         if done.returncode:
             said = one_line(done.stderr) or one_line(done.stdout)
             raise QueueError(said or f"rig exit {done.returncode}")
@@ -168,7 +175,41 @@ def read_queue():
         raise QueueError(
             f"the queue has {LIMIT} open rows or more, so the list may be cut short"
         )
-    return [parse_row(row) for row in answer]
+    return answer
+
+
+def read_queue():
+    return [parse_row(row) for row in list_rows()]
+
+
+def tagged_rows(project, kind, value):
+    rows = list_rows("-a", "--tag", f"project:{project}", "--tag", f"{kind}:{value}")
+    return [row for raw in rows if not (row := parse_row(raw)).left_out]
+
+
+def how_it_ended(project, item, held_slices):
+    """Use closed rows to decide whether finished work was canceled."""
+    rows = tagged_rows(project, "item", item)
+    slices = set().union(*(row.tagged("slice") for row in rows))
+    if any((project, name) in held_slices for name in slices):
+        return "held"
+    for name in sorted(slices):
+        members = tagged_rows(project, "slice", name)
+        if slice_items(members).get((project, name)) == {item}:
+            rows.extend(members)
+    if not rows or any(row.state in STATES for row in rows):
+        return "finished"
+    newest = max(row.created for row in rows)
+    latest = max(row.updated for row in rows)
+    last = [row for row in rows if row.created == newest or row.updated == latest]
+    return (
+        "dropped"
+        if all(
+            row.canceled and (row.created, row.updated) == (newest, latest)
+            for row in last
+        )
+        else "finished"
+    )
 
 
 def slice_items(rows):
@@ -287,9 +328,22 @@ def make_card(rows, now, **fields):
     return Card(
         status=status,
         summary=one_line(first.summary) or "(no summary)",
-        ask=ask(first.body) if status == WAITING else "",
+        asks=all_asks(rows),
         due=status == WAITING or fields["kind"] != "draft" or age >= DRAFT_AGE,
         **fields,
+    )
+
+
+def all_asks(rows):
+    waiting = sorted(
+        (row for row in rows if row.status == WAITING),
+        key=lambda row: (row.created, row.id),
+    )
+    distinct = dict.fromkeys(ask(row.body) or one_line(row.summary) for row in waiting)
+    return tuple(
+        text if len(text) <= ASK_LENGTH else text[: ASK_LENGTH - 3] + "..."
+        for text in distinct
+        if text
     )
 
 
@@ -301,8 +355,6 @@ def ask(body):
     ]
     texts = asked + [one_line(line.lstrip("#")) for line in lines]
     text = next((text for text in texts if text), "")
-    if len(text) > ASK_LENGTH:
-        return f"{text[: ASK_LENGTH - 3]}..."
     return text
 
 
@@ -310,8 +362,8 @@ def count(number, noun):
     return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
-def report(rows, now, products, repositories, projects, fallback):
-    """Return the lines that `show` prints."""
+def work_out(rows, now, repositories, projects, fallback):
+    """Derive cards and the unplaced rows from one queue snapshot."""
     kept = [row for row in rows if not row.left_out]
     works, issue_of, unplaced = group(kept, repositories, projects)
     cards = []
@@ -324,12 +376,13 @@ def report(rows, now, products, repositories, projects, fallback):
                 now,
                 project=project,
                 item=item,
-                name=work_name(work),
+                name=one_line(work_name(work)),
                 kind=issue_name(issue) if issue else "draft",
                 detail="",
                 board=repository_board(repositories, issue[0])
                 if issue
                 else projects[project],
+                issue=issue,
             )
         )
     not_placed = []
@@ -351,6 +404,31 @@ def report(rows, now, products, repositories, projects, fallback):
             summary = one_line(row.summary) or "(no summary)"
             not_placed.append(f"  {row.id}: {reason}: {summary}")
     cards.sort(key=lambda card: card.order)
+    held, held_slices = held_work(unplaced, projects)
+    return cards, not_placed, held, held_slices, len(rows) - len(kept)
+
+
+def held_work(unplaced, projects):
+    """Track work named by an open row that cannot be placed."""
+    names, slices = set(), set()
+    for row, _ in unplaced:
+        for tag in row.tagged("issue"):
+            if match := ISSUE.fullmatch(tag):
+                names.add(issue_name((match[1], int(match[2]))))
+        own_projects = row.tagged("project")
+        if not own_projects or not own_projects <= projects.keys():
+            own_projects |= projects.keys()
+        for project in own_projects:
+            for item in row.tagged("item") | row.tagged("slice"):
+                names.add(f"Work: {one_line(work_name((project, item)))}")
+            if not row.tagged("item"):
+                slices.update((project, name) for name in row.tagged("slice"))
+    return names, slices
+
+
+def report(work, products):
+    """Return the lines that `show` prints."""
+    cards, not_placed, _, _, left_out = work
     due = [card for card in cards if card.due]
     too_new = [card for card in cards if not card.due]
 
@@ -361,8 +439,7 @@ def report(rows, now, products, repositories, projects, fallback):
             lines.append(product)
         for card in on_board:
             lines.append(card.line(f"{card.name} ({card.kind})"))
-            if card.ask:
-                lines.append(f"    Asks: {card.ask}")
+            lines.extend(f"    Asks: {text}" for text in card.asks)
     if too_new:
         lines.append("Too new for a draft card")
         lines.extend(card.line(card.name) for card in too_new)
@@ -372,7 +449,7 @@ def report(rows, now, products, repositories, projects, fallback):
     lines.append(
         f"{count(len(due), 'card')}, {len(too_new)} too new, "
         f"{count(len(not_placed), 'row')} not placed, "
-        f"{count(len(rows) - len(kept), 'row')} left out"
+        f"{count(left_out, 'row')} left out"
     )
     return lines
 
@@ -381,9 +458,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("show", help="print the cards without touching any board")
-    parser.parse_args(argv)
+    writing = commands.add_parser("write", help="make one board match the cards")
+    writing.add_argument("board", help="the board's name in workflow.toml")
+    writing.add_argument(
+        "--dry-run", action="store_true", help="print the changes without making them"
+    )
+    args = parser.parse_args(argv)
     try:
         settings = config.load_card_config()
+        if args.command == "write":
+            address = config.load_board_address(args.board, not args.dry_run)
+            bot = config.load_bot()
         rows = read_queue()
     except config.ConfigError as error:
         print(f"boards: {error}", file=sys.stderr)
@@ -391,8 +476,32 @@ def main(argv=None):
     except QueueError as error:
         print(f"boards: {error}", file=sys.stderr)
         return 1
-    print("\n".join(report(rows, datetime.now(timezone.utc), *settings)))
-    return 0
+    products, repositories, projects, fallback = settings
+    work = work_out(rows, datetime.now(timezone.utc), repositories, projects, fallback)
+    if args.command == "show":
+        print("\n".join(report(work, products)))
+        return 0
+    try:
+        import board_write
+
+        cards, not_placed, held, held_slices, _ = work
+        lines, total, good = board_write.sync(
+            args.board,
+            address,
+            bot,
+            repositories,
+            cards,
+            held,
+            lambda project, item: how_it_ended(project, item, held_slices),
+            args.dry_run,
+        )
+    except (QueueError, board_write.BoardError) as error:
+        print(f"boards: {error}", file=sys.stderr)
+        return 1
+    if not_placed:
+        lines.extend(["Not placed", *not_placed])
+    print("\n".join([*lines, f"{total}, {count(len(not_placed), 'row')} not placed"]))
+    return 0 if good else 1
 
 
 if __name__ == "__main__":
