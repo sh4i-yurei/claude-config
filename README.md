@@ -265,13 +265,16 @@ required fields must have values. The optional `scope` is a `scope:` label from 
 and is required when that repository defines scope labels. `milestone` is a milestone title or
 number. `parent` is an issue number, and `blocked_by` is a list of issue numbers. Each related
 issue must exist in the same repository. The optional `labels` list accepts global label names
-from `labels.toml`, excluding `type:` and `scope:` labels. These are the only accepted keys. For example:
+from `labels.toml`, excluding `type:` and `scope:` labels. The optional `priority` is `P1`, `P2`
+or `P3`, and goes above `[body]`: below it, TOML makes it a body field, which is refused as unknown.
+These are the only accepted keys. For example:
 
 ```toml
 repo = "sh4i-yurei/claude-config"
 kind = "feature"
 title = "Describe the feature"
 scope = "scope:ci"
+priority = "P2"
 milestone = "Workflow · M1: Global GitHub workflow"
 parent = 20
 blocked_by = [22]
@@ -285,8 +288,9 @@ done = "The condition that finishes the issue."
 The tool reads this repository's forms when it has any; otherwise it reads the forms from
 the issue repository owner's `.github` repository. It renders fields in form order, adds the form's labels and the scope label,
 links the parent and blockers, and puts the issue on its configured board with Status Backlog.
-Priority, Size, Estimate and Iteration stay empty for triage. It also adds any open issues from
-the same repository that are missing from that board, with Status Backlog.
+With `priority`, it also sets the new issue's Priority; without it, Priority stays empty for
+triage. Size, Estimate and Iteration stay empty for triage either way. It also adds any open issues
+from the same repository that are missing from that board, with Status Backlog.
 
 ### Filing an issue upstream
 

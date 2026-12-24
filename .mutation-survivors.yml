@@ -157,7 +157,7 @@
   reason: parent starts false and is read only for truth, so an empty string gives the same links and output.
 - mutant: tools.workflow.issue.x_upstream_data__mutmut_69
   reason: valid_repo is read only for truth, so None gives the same checks and output as false.
-- mutant: tools.workflow.issue.x_open_data__mutmut_214
+- mutant: tools.workflow.issue.x_open_data__mutmut_241
   reason: json.dumps treats ensure_ascii=None and ensure_ascii=False identically because both are false.
 - mutant: tools.workflow.issue.x_upstream_data__mutmut_336
   reason: json.dumps treats ensure_ascii=None and ensure_ascii=False identically because both are false.

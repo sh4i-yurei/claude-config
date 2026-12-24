@@ -63,8 +63,12 @@ def api(endpoint, payload=None):
     return gh(args, payload)
 
 
+PRIORITIES = ("P1", "P2", "P3")
 CARD_QUERY = """query($url: URI!, $owner: String!, $number: Int!) { resource(url: $url) { ... on Issue { projectItems(first: 20) { nodes { id project { id number owner { ... on User { login } ... on Organization { login } } } priority: fieldValueByName(name: "Priority") { ... on ProjectV2ItemFieldSingleSelectValue { name } } size: fieldValueByName(name: "Size") { ... on ProjectV2ItemFieldSingleSelectValue { name } } estimate: fieldValueByName(name: "Estimate") { ... on ProjectV2ItemFieldNumberValue { number } } status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } } }"""
 REPOSITORY_QUERY = """query($owner: String!, $name: String!, $boardOwner: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { number url projectItems(first: 20) { nodes { project { number owner { ... on User { login } ... on Organization { login } } } } } } } } repositoryOwner(login: $boardOwner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } } }"""
+# Separate from the queries above: GitHub answers a missing field with an error, and only an
+# issue file that names a priority needs its board to have this one.
+PRIORITY_QUERY = """query($owner: String!, $number: Int!) { repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: "Priority") { ... on ProjectV2SingleSelectField { id options { id name } } } } } } }"""
 LINKED_BRANCHES_QUERY = "query($owner: String!, $name: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $name) { issue(number: $number) { linkedBranches(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { ref { name } } } } } }"
 CLOSING_PULLS_QUERY = "query($owner: String!, $name: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $name) { issue(number: $number) { closedByPullRequestsReferences(first: 100, after: $cursor, includeClosedPrs: false) { pageInfo { hasNextPage endCursor } nodes { number state headRefName repository { nameWithOwner } } } } } }"
 
@@ -156,6 +160,7 @@ def validate(data, form=None, scopes=None, global_labels=None):
         "blocked_by",
         "labels",
         "body",
+        "priority",
     }
     problems += [f"unknown file key {key}" for key in sorted(set(data) - allowed)]
     for key in ("repo", "kind", "title"):
@@ -227,6 +232,8 @@ def validate(data, form=None, scopes=None, global_labels=None):
                     problems.append(
                         f"labels: {label} is not a global label in labels.toml"
                     )
+    if "priority" in data and data["priority"] not in PRIORITIES:
+        problems.append(f"priority must be one of: {', '.join(PRIORITIES)}")
     return problems
 
 
@@ -256,24 +263,24 @@ def related(repo, number):
     return issue
 
 
-def board_data(response, board, status_name="Backlog"):
+def board_data(response, board, option_name="Backlog", field_name="Status"):
     data = response.get("data") if isinstance(response, dict) else None
     owner = data.get("repositoryOwner") if isinstance(data, dict) else None
     project = owner.get("projectV2") if isinstance(owner, dict) else None
-    status = project.get("field") if isinstance(project, dict) else None
+    field = project.get("field") if isinstance(project, dict) else None
     option = next(
         (
             option
-            for option in (status or {}).get("options", [])
-            if option["name"] == status_name
+            for option in (field or {}).get("options", [])
+            if option["name"] == option_name
         ),
         None,
     )
-    if not status or not option:
+    if not field or not option:
         raise IssueError(
-            f"project {board['owner']}/{board['number']}: no Status {status_name} option"
+            f"project {board['owner']}/{board['number']}: no {field_name} {option_name} option"
         )
-    return project["id"], status["id"], option["id"]
+    return project["id"], field["id"], option["id"]
 
 
 def on_board(card, board):
@@ -370,7 +377,7 @@ def board_card(board, url):
     return card["id"] if card else None
 
 
-def board_status(project_id, field_id, backlog_id, item_id):
+def board_select(project_id, field_id, option_id, item_id):
     gh(
         [
             "project",
@@ -382,7 +389,7 @@ def board_status(project_id, field_id, backlog_id, item_id):
             "--field-id",
             field_id,
             "--single-select-option-id",
-            backlog_id,
+            option_id,
             "--format",
             "json",
         ]
@@ -480,6 +487,12 @@ def open_data(data, dry_run, return_link=False):
         return 2
     board = boards[repo]
     project_id, field_id, backlog_id, strays = repository_read(repo, board)
+    priority = data.get("priority")
+    if priority:
+        response = graphql(
+            PRIORITY_QUERY, owner=board["owner"], number=board["number"]
+        )
+        priority_ids = board_data(response, board, priority, "Priority")
     body = render_body(form, data["body"])
     issue_labels = list(
         dict.fromkeys(
@@ -508,9 +521,14 @@ def open_data(data, dry_run, return_link=False):
         print(
             f"Would call: project item-add {board['number']} --owner {board['owner']} --url NEW_ISSUE_URL"
         )
+        empty = "Size, Estimate and Iteration"
+        if not priority:
+            empty = f"Priority, {empty}"
         print(
-            "Would call: project item-edit Status Backlog on new issue; leave Priority, Size, Estimate and Iteration empty"
+            f"Would call: project item-edit Status Backlog on new issue; leave {empty} empty"
         )
+        if priority:
+            print(f"Would call: project item-edit Priority {priority} on new issue")
         for item in strays:
             print(
                 f"Would call: project item-add {board['number']} --owner {board['owner']} --url {item['url']}"
@@ -572,13 +590,20 @@ def open_data(data, dry_run, return_link=False):
         planned.append(
             [
                 f"set {description} Status Backlog",
-                lambda: board_status(
+                lambda: board_select(
                     project_id, field_id, backlog_id, item_ids[item_url]
                 ),
             ]
         )
 
     plan_board("new issue", url)
+    if priority:
+        planned.append(
+            [
+                f"set new issue Priority {priority}",
+                lambda: board_select(*priority_ids, item_ids[url]),
+            ]
+        )
     for item in strays:
         plan_board(f"stray #{item['number']}", item["url"])
     for index, step in enumerate(planned):
@@ -1143,7 +1168,7 @@ def ready_issue(reference, check, stacked_on=(), proposed_with=()):
         print("\n".join(output))
         return 1
     if not check:
-        board_status(project_id, status_id, ready_id, item["id"])
+        board_select(project_id, status_id, ready_id, item["id"])
         output.append(f"set Status Ready on {reference}")
     else:
         output.append(f"ready: {reference}")
