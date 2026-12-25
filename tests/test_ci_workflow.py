@@ -30,7 +30,7 @@ def test_python_workflow_caller():
     )
     assert workflow["on"] == {"push": {}}
     assert workflow["permissions"] == {"contents": "read"}
-    assert set(workflow["jobs"]) == {"python", "shell"}
+    assert set(workflow["jobs"]) == {"python", "shell", "javascript"}
     job = workflow["jobs"]["python"]
     assert job["uses"] == (
         "sh4i-yurei/ci-workflows/.github/workflows/python.yml@"
@@ -58,6 +58,18 @@ def test_python_workflow_caller():
         "source_paths": '["hooks", "skills/buildlog/scripts", "tools"]',
         "tests_path": "tests/shell",
         "coverage_floor": "73",
+    }
+    javascript = workflow["jobs"]["javascript"]
+    assert javascript["uses"] == (
+        "sh4i-yurei/ci-workflows/.github/workflows/javascript.yml@"
+        "45275103d8dc65a8b23ab3d3c6f58235997195b6"
+    )
+    assert javascript["with"] == {
+        "caller_workflow": ".github/workflows/ci.yml",
+        "caller_job": "javascript",
+        "coverage_floor": "100",
+        "install_command": "npm ci",
+        "mutation_sources": '["skills/tools-on-demand/hooks"]',
     }
 
 
