@@ -1,0 +1,8 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "command",
+  "commandRunner": { "command": "node --test skills/tools-on-demand/tests/*.test.mjs" },
+  "mutate": ["skills/tools-on-demand/hooks/**/*.js"],
+  "timeoutMS": 60000,
+  "reporters": ["clear-text", "json"]
+}

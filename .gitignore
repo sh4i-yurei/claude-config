@@ -18,3 +18,12 @@ CLAUDE.local.md
 .openrig/
 .rigged-checkpoint-*.md
 .mcp.json
+
+# Claude Code writes these into a mod's folder when it loads it.
+skills/tools-on-demand/tsconfig.json
+skills/tools-on-demand/.claude-plugin/types/
+
+# JavaScript dependencies and mutation output.
+node_modules/
+reports/
+.stryker-tmp/
