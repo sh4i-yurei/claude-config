@@ -6,7 +6,8 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
 ## What is here
 
 - `skills/`: one folder per skill, each with a `SKILL.md` and any scripts it runs. The
-  research tools are in `skills/research/scripts/`.
+  research tools are in `skills/research/scripts/`. The folder also holds one mod (a plugin with
+  code): see [Tools on demand](#tools-on-demand).
 - `hooks/`: the hook scripts. `user-settings.json` registers them, and setup writes those
   registrations into `~/.claude/settings.json`. `herdr-session-name.py` names an interactive
   session after its workspace.
@@ -57,6 +58,24 @@ Every other setting and hook in that file stays. Running setup again changes not
 
 Taking a hook out of `user-settings.json` leaves it in the live `~/.claude/settings.json`, so
 undoing a registration means deleting it there too.
+
+## Tools on demand
+
+`skills/tools-on-demand/` is a mod that stops Claude Code from loading rarely used tools into
+every session. Claude sees only their names and fetches a tool through `ToolSearch` when it
+needs it, which leaves more of the context window for work. It covers `ScheduleWakeup`,
+`ListAgents`, `ReportFindings`, and every tool whose name starts with `mcp__claude-artifacts__`
+or `mcp__claude_ai_Firecrawl__`. Nothing is hidden or refused.
+
+It is off until you turn it on. Add this line under `enabledPlugins` in `~/.claude/settings.json`:
+
+```json
+"tools-on-demand@skills-dir": true
+```
+
+Run `/context` to check: the listed tools no longer appear as loaded. To undo, remove the line.
+A session that is already running changes only after `/clear` or a new start. Where `ToolSearch`
+is off, denied or left out, Claude Code loads the tools in full as before.
 
 ## Skill telemetry
 
