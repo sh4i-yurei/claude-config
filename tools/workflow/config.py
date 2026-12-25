@@ -171,10 +171,8 @@ def load_card_config():
     return list(products), boards, projects, _fallback_board(data, products)
 
 
-def load_board_address(name, writing):
-    """Return a configured board address after checking its write switch."""
-    data = _read("workflow.toml")
-    products, _ = _board_tables(data)
+def _writing_boards(data, products):
+    """Return the boards the machine account writes."""
     table = data.get("writing")
     enabled = table.get("boards") if isinstance(table, dict) else None
     if not isinstance(enabled, list) or any(not isinstance(x, str) for x in enabled):
@@ -182,6 +180,26 @@ def load_board_address(name, writing):
     for product in enabled:
         if product not in products:
             raise ConfigError(f"workflow.toml: writing names unknown product {product}")
+    return enabled
+
+
+def load_card_login(repository):
+    """Return the machine account's login if it writes this repository's cards.
+
+    None means the board isn't switched on, so the owner's account writes them.
+    """
+    data = _read("workflow.toml")
+    products, boards = _board_tables(data)
+    if boards[repository] not in _writing_boards(data, products):
+        return None
+    return load_bot()
+
+
+def load_board_address(name, writing):
+    """Return a configured board address after checking its write switch."""
+    data = _read("workflow.toml")
+    products, _ = _board_tables(data)
+    enabled = _writing_boards(data, products)
     if name not in products:
         raise ConfigError(f"no board is named {name}")
     if writing and name not in enabled:

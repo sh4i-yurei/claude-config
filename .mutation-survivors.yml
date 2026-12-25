@@ -151,13 +151,13 @@
   reason: >-
     A missing or empty sub-issue body becomes either an empty string or XXXX.
     Neither contains an earlier round's review file name or URL, so the refusal and writes agree.
-- mutant: tools.workflow.issue.x_open_data__mutmut_11
+- mutant: tools.workflow.issue.x_open_data__mutmut_12
   reason: mapped starts false and is read only for truth, so None gives the same validation and output.
-- mutant: tools.workflow.issue.x_open_data__mutmut_111
+- mutant: tools.workflow.issue.x_open_data__mutmut_112
   reason: parent starts false and is read only for truth, so an empty string gives the same links and output.
 - mutant: tools.workflow.issue.x_upstream_data__mutmut_69
   reason: valid_repo is read only for truth, so None gives the same checks and output as false.
-- mutant: tools.workflow.issue.x_open_data__mutmut_241
+- mutant: tools.workflow.issue.x_open_data__mutmut_245
   reason: json.dumps treats ensure_ascii=None and ensure_ascii=False identically because both are false.
 - mutant: tools.workflow.issue.x_upstream_data__mutmut_336
   reason: json.dumps treats ensure_ascii=None and ensure_ascii=False identically because both are false.
@@ -912,3 +912,19 @@
   reason: The flag is only tested for truth, and None is false like False.
 - mutant: tools.workflow.issue.x_validate__mutmut_23
   reason: The list of problems is still empty on this line, so assigning the unknown keys and adding them give the same list.
+- mutant: tools.workflow.issue.x_gh__mutmut_24
+  reason: An empty string is not a dict either, so no GraphQL errors are read and the same failure is reported.
+- mutant: tools.workflow.issue.x_repository_read__mutmut_5
+  reason: A repository name is owner/name with one slash, so every split variant gives the same two parts.
+- mutant: tools.workflow.issue.x_repository_read__mutmut_6
+  reason: A repository name is owner/name with one slash, so every split variant gives the same two parts.
+- mutant: tools.workflow.issue.x_repository_read__mutmut_8
+  reason: A repository name is owner/name with one slash, so every split variant gives the same two parts.
+- mutant: tools.workflow.issue.xǁCardWriterǁcheck__mutmut_7
+  reason: A repository name is owner/name with one slash, so every split variant gives the same two parts.
+- mutant: tools.workflow.issue.xǁCardWriterǁcheck__mutmut_8
+  reason: A repository name is owner/name with one slash, so every split variant gives the same two parts.
+- mutant: tools.workflow.issue.xǁCardWriterǁcheck__mutmut_10
+  reason: A repository name is owner/name with one slash, so every split variant gives the same two parts.
+- mutant: tools.workflow.issue.x_upstream_data__mutmut_397
+  reason: The flag is only tested for truth, and None is false like False.

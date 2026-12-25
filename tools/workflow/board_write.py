@@ -4,7 +4,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from issue import IssueError, graphql
+from issue import IssueError, add_card, graphql, single_line
 
 STATUSES = ("Backlog", "Ready", "In progress", "Blocked", "Waiting on me", "Done")
 IDENTITY = re.compile(r"(?:Work: .+ / .+|Row: \S+)")
@@ -53,11 +53,6 @@ CREATE_DRAFT = """mutation($board: ID!, $title: String!, $body: String!) {
   projectItem { id }
  }
 }"""
-CREATE_ISSUE = """mutation($board: ID!, $content: ID!) {
- add: addProjectV2ItemById(input: {projectId: $board, contentId: $content}) {
-  projectItem: item { id }
- }
-}"""
 OPERATIONS = {
     "unarchive": "unarchiveProjectV2Item(input: {projectId: $board, itemId: $item}) { clientMutationId }",
     "text": "updateProjectV2DraftIssue(input: {draftIssueId: $draft, title: $title, body: $body}) { clientMutationId }",
@@ -82,10 +77,6 @@ class Change:
     draft_id: str = ""
     issue_id: str = ""
     batches: list = field(default_factory=list)
-
-
-def single_line(text):
-    return " ".join(text.split())
 
 
 def shorten(text, limit):
@@ -414,10 +405,14 @@ class Writer:
         }
         self.started = False
 
-    def request(self, query, variables):
+    def pace(self):
+        """Leave a second between two writes."""
         if self.started:
             time.sleep(1)
         self.started = True
+
+    def request(self, query, variables):
+        self.pace()
         return graphql(query, **variables)["data"]
 
     def apply(self, change):
@@ -434,15 +429,14 @@ class Writer:
         }
         if not change.item_id:
             if change.issue_id:
-                added = self.request(
-                    CREATE_ISSUE, {key: values[key] for key in ("board", "content")}
-                )
+                self.pace()
+                values["item"] = add_card(values["board"], values["content"])
             else:
                 added = self.request(
                     CREATE_DRAFT,
                     {key: values[key] for key in ("board", "title", "body")},
                 )
-            values["item"] = added["add"]["projectItem"]["id"]
+                values["item"] = added["add"]["projectItem"]["id"]
         for batch in change.batches:
             fields = " ".join(f"{name}: {OPERATIONS[name]}" for name in batch)
             names = sorted(set(VARIABLE.findall(fields)))

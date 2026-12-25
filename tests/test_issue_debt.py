@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 import tools.workflow.issue as issue_tool
 import tools.workflow.config as config_package
 import config as workflow_config
+from tests.fixtures.card_account import card_writes
 
 G6C = "2026-10-27-codex-to-claude-workflow-g6c-board-add-race-review-2.md"
 G9A = "2026-10-26-codex-to-claude-workflow-g9a-issue-labels-review-2.md"
@@ -629,9 +630,7 @@ class IssueDebt(unittest.TestCase):
     def no_writes(self):
         self.assertFalse(
             any(
-                "--method" in call["args"]
-                or call["args"][:2]
-                in (["project", "item-add"], ["project", "item-edit"])
+                "--method" in call["args"] or card_writes([call])
                 for call in self.calls()
             )
         )

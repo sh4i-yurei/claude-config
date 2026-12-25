@@ -200,8 +200,8 @@ class IssueUpstream(TestCase):
                 },
                 ensure_ascii=False,
             )
-            + "\nWould call: project item-add 4 --owner sh4i-yurei --url NEW_ISSUE_URL\n"
-            + "Would call: project item-edit Status Backlog on new issue; leave Priority, Size, Estimate and Iteration empty\n"
+            + "\nWould add NEW_ISSUE_URL to board sh4i-yurei/4 as the account of GH_TOKEN\n"
+            + "Would set Status Backlog on new issue as the account of GH_TOKEN; leave Priority, Size, Estimate and Iteration empty\n"
             + f"Would call: rig queue update {APPROVAL} --note Filed upstream: <upstream link>; tracking: <tracking link>\n"
         )
         self.assertEqual(output, expected)
@@ -542,7 +542,7 @@ class IssueUpstream(TestCase):
 
     def test_partial_failure_prints_links_and_stops(self):
         self.gh_state["failure"] = {
-            "prefix": ["project", "item-add"],
+            "prefix": ["api", "graphql", "-f", f"query={issue_tool.ADD_CARD}"],
             "message": "board failed",
         }
         self.save()
@@ -825,7 +825,7 @@ class IssueUpstream(TestCase):
         )
         self.assertIn('"title": "A feature é"', output)
         self.assertIn(
-            "Would call: project item-edit Status Backlog on new issue; leave Priority, Size, Estimate and Iteration empty",
+            "Would set Status Backlog on new issue as the account of GH_TOKEN; leave Priority, Size, Estimate and Iteration empty",
             output.splitlines(),
         )
         self.assertEqual(
@@ -834,8 +834,8 @@ class IssueUpstream(TestCase):
             + payload["body"]
             + "\nWould call: POST repos/sh4i-yurei/claude-config/issues "
             + json.dumps(payload, ensure_ascii=False)
-            + "\nWould call: project item-add 2 --owner sh4i-yurei --url NEW_ISSUE_URL\n"
-            + "Would call: project item-edit Status Backlog on new issue; leave Priority, Size, Estimate and Iteration empty\n",
+            + "\nWould add NEW_ISSUE_URL to board sh4i-yurei/2 as the account of GH_TOKEN\n"
+            + "Would set Status Backlog on new issue as the account of GH_TOKEN; leave Priority, Size, Estimate and Iteration empty\n",
         )
 
     def test_open_parent_zero_and_blockers_read_only_valid_issues(self):

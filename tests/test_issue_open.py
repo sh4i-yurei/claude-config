@@ -22,6 +22,7 @@ sys.path.insert(0, str(WORKFLOW))
 sys.path.insert(0, str(ROOT))
 import tools.workflow.issue as issue_tool
 import config as workflow_config
+from tests.fixtures.card_account import card_writes
 from tools.workflow.config import load_boards
 
 
@@ -91,16 +92,20 @@ class IssueOpen(unittest.TestCase):
             and "--method" in call["args"]
         ]
 
-    def fail_board_add(self, message, board=2, url=None):
-        prefix = ["project", "item-add"]
-        if url is not None:
-            prefix += ["2", "--owner", "sh4i-yurei", "--url", url]
+    def fail_board_add(self, message, board=2, content=None):
+        prefix = ["api", "graphql", "-f", f"query={issue_tool.ADD_CARD}"]
+        if content is not None:
+            prefix += ["-f", "board=PVT_kwHODeM_nM4Bo2B8", "-f", f"content={content}"]
         self.state["failure"] = {"prefix": prefix, "message": message}
         self.state["lookup_board"] = board
         self.save()
 
     def board_lookups(self):
-        return [call for call in self.calls() if call["args"][:2] == ["api", "graphql"]]
+        return [
+            call
+            for call in self.calls()
+            if call["args"][:2] == ["api", "graphql"] and not card_writes([call])
+        ]
 
     def map_tooling_to_other_owner(self):
         path = self.workflow / "workflow.toml"
@@ -122,7 +127,7 @@ class IssueOpen(unittest.TestCase):
         result = self.run_open(self.valid(), "--dry-run")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn(
-            "Would call: project item-add 2 --owner other-owner --url NEW_ISSUE_URL\n",
+            "Would add NEW_ISSUE_URL to board other-owner/2 as the account of GH_TOKEN\n",
             result.stdout,
         )
 
@@ -130,20 +135,10 @@ class IssueOpen(unittest.TestCase):
         self.map_tooling_to_other_owner()
         result = self.run_open(self.valid())
         self.assertEqual(result.returncode, 0, result.stdout)
-        calls = [call["args"] for call in self.calls()]
-        adds = [call for call in calls if call[:2] == ["project", "item-add"]]
-        self.assertEqual([call[4] for call in adds], ["other-owner"] * 3)
-        self.assertEqual(
-            [call[:2] for call in calls if call[:1] == ["project"]],
-            [
-                ["project", "item-add"],
-                ["project", "item-edit"],
-                ["project", "item-add"],
-                ["project", "item-edit"],
-                ["project", "item-add"],
-                ["project", "item-edit"],
-            ],
-        )
+        self.assertIn("boardOwner=other-owner", self.board_lookups()[0]["args"])
+        writes = card_writes(self.calls())
+        self.assertEqual([write[0] for write in writes], ["add", "set"] * 3)
+        self.assertEqual({write[1] for write in writes}, {"PVT_kwHODeM_nM4Bo2B8"})
 
     def test_dry_run_reads_repository_and_keeps_stray_order(self):
         result = self.run_open(self.valid(), "--dry-run")
@@ -156,10 +151,10 @@ class IssueOpen(unittest.TestCase):
         self.assertEqual(
             result.stdout.splitlines()[-4:],
             [
-                "Would call: project item-add 2 --owner sh4i-yurei --url https://github.com/sh4i-yurei/claude-config/issues/18",
-                "Would call: project item-edit Status Backlog on stray #18",
-                "Would call: project item-add 2 --owner sh4i-yurei --url https://github.com/sh4i-yurei/claude-config/issues/12",
-                "Would call: project item-edit Status Backlog on stray #12",
+                "Would add https://github.com/sh4i-yurei/claude-config/issues/18 to board sh4i-yurei/2 as the account of GH_TOKEN",
+                "Would set Status Backlog on stray #18 as the account of GH_TOKEN",
+                "Would add https://github.com/sh4i-yurei/claude-config/issues/12 to board sh4i-yurei/2 as the account of GH_TOKEN",
+                "Would set Status Backlog on stray #12 as the account of GH_TOKEN",
             ],
         )
         self.assertFalse(
@@ -212,7 +207,7 @@ class IssueOpen(unittest.TestCase):
                 result = self.run_open(self.valid(), "--dry-run")
                 self.assertEqual(result.returncode, 0, result.stdout)
                 self.assertIn(
-                    "Would call: project item-edit Status Backlog on stray #18\n",
+                    "Would set Status Backlog on stray #18 as the account of GH_TOKEN\n",
                     result.stdout,
                 )
 
@@ -236,10 +231,10 @@ class IssueOpen(unittest.TestCase):
         self.assertEqual(
             result.stdout.splitlines()[-4:],
             [
-                "Would call: project item-add 2 --owner sh4i-yurei --url https://github.com/sh4i-yurei/claude-config/issues/18",
-                "Would call: project item-edit Status Backlog on stray #18",
-                "Would call: project item-add 2 --owner sh4i-yurei --url https://github.com/sh4i-yurei/claude-config/issues/12",
-                "Would call: project item-edit Status Backlog on stray #12",
+                "Would add https://github.com/sh4i-yurei/claude-config/issues/18 to board sh4i-yurei/2 as the account of GH_TOKEN",
+                "Would set Status Backlog on stray #18 as the account of GH_TOKEN",
+                "Would add https://github.com/sh4i-yurei/claude-config/issues/12 to board sh4i-yurei/2 as the account of GH_TOKEN",
+                "Would set Status Backlog on stray #12 as the account of GH_TOKEN",
             ],
         )
 
@@ -340,7 +335,7 @@ class IssueOpen(unittest.TestCase):
                 result = self.run_open(self.valid(), "--dry-run")
                 self.assertEqual(result.returncode, 0, result.stdout)
                 self.assertIn(
-                    "Would call: project item-edit Status Backlog on stray #22\n",
+                    "Would set Status Backlog on stray #22 as the account of GH_TOKEN\n",
                     result.stdout,
                 )
 
@@ -374,9 +369,7 @@ class IssueOpen(unittest.TestCase):
     def assert_no_writes(self):
         self.assertFalse(
             any(
-                "--method" in call["args"]
-                or call["args"][:2]
-                in (["project", "item-add"], ["project", "item-edit"])
+                "--method" in call["args"] or card_writes([call])
                 for call in self.calls()
             )
         )
@@ -507,7 +500,9 @@ class IssueOpen(unittest.TestCase):
                     data = self.valid().replace(REPO, repo).replace("scope:ci", scope)
                     result = self.run_open(data, "--dry-run")
                     self.assertEqual(result.returncode, 2, result.stdout)
-                    self.assertIn(f"scope must be one of: {names}", result.stdout.splitlines())
+                    self.assertIn(
+                        f"scope must be one of: {names}", result.stdout.splitlines()
+                    )
                     self.assert_no_writes()
 
     def test_each_repository_scope_plans_its_exact_issue_labels(self):
@@ -846,8 +841,7 @@ class IssueOpen(unittest.TestCase):
             self.assertIn(phrase, result.stdout)
         self.assertFalse(
             any(
-                call["args"][:2] in (["project", "item-add"], ["project", "item-edit"])
-                or "--method" in call["args"]
+                card_writes([call]) or "--method" in call["args"]
                 for call in self.calls()
             )
         )
@@ -859,45 +853,24 @@ class IssueOpen(unittest.TestCase):
             "https://github.com/sh4i-yurei/claude-config/issues/99", result.stdout
         )
         calls = self.calls()
-        self.assertTrue(
-            any(call["args"][:2] == ["project", "item-add"] for call in calls)
-        )
-        self.assertTrue(
-            any(call["args"][:2] == ["project", "item-edit"] for call in calls)
-        )
         self.assertTrue(any("/sub_issues" in " ".join(call["args"]) for call in calls))
         self.assertTrue(any("/blocked_by" in " ".join(call["args"]) for call in calls))
         self.assertIn("Backlog", result.stdout)
 
-        additions = [
-            call["args"]
-            for call in calls
-            if call["args"][:2] == ["project", "item-add"]
-        ]
-        self.assertTrue(
-            all(args[2:5] == ["2", "--owner", "sh4i-yurei"] for args in additions),
-            additions,
+        writes = card_writes(calls)
+        self.assertEqual(
+            [write for write in writes if write[0] == "add"],
+            [
+                ("add", "PVT_kwHODeM_nM4Bo2B8", node)
+                for node in ("I_99", "I_18", "I_12")
+            ],
         )
         for number in (18, 12):
-            url = f"https://github.com/{REPO}/issues/{number}"
-            self.assertTrue(
-                any(
-                    "--url" in args and args[args.index("--url") + 1] == url
-                    for args in additions
-                ),
-                additions,
-            )
             self.assertIn(f"added stray #{number} to board", result.stdout)
             self.assertIn(f"set stray #{number} Status Backlog", result.stdout)
-        edits = [
-            call["args"]
-            for call in calls
-            if call["args"][:2] == ["project", "item-edit"]
-        ]
+        edits = [write for write in writes if write[0] == "set"]
         self.assertEqual(len(edits), 3, edits)
-        self.assertTrue(
-            all("--single-select-option-id" in args for args in edits), edits
-        )
+        self.assertEqual([write[4] for write in edits], ["f75ad846"] * 3)
 
         created = next(
             call
@@ -922,19 +895,12 @@ class IssueOpen(unittest.TestCase):
             json.loads(blocked["input"]),
             {"issue_id": json.loads((FIXTURES / "issue-22.json").read_text())["id"]},
         )
-        self.assertFalse(
-            any(
-                "--field-id" in call["args"]
-                and "--single-select-option-id" not in call["args"]
-                for call in calls
-            )
-        )
 
     def test_dry_run_uses_tooling_board_for_every_project_call(self):
         result = self.run_open(self.valid(), "--dry-run")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(
-            "Would call: project item-add 2 --owner sh4i-yurei --url NEW_ISSUE_URL",
+            "Would add NEW_ISSUE_URL to board sh4i-yurei/2 as the account of GH_TOKEN",
             result.stdout,
         )
         reads = [
@@ -957,7 +923,7 @@ class IssueOpen(unittest.TestCase):
         result = self.run_open(data, "--dry-run")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(
-            "Would call: project item-add 4 --owner sh4i-yurei --url NEW_ISSUE_URL\n",
+            "Would add NEW_ISSUE_URL to board sh4i-yurei/4 as the account of GH_TOKEN\n",
             result.stdout,
         )
 
@@ -972,7 +938,7 @@ class IssueOpen(unittest.TestCase):
         result = self.run_open(data, "--dry-run")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(
-            "Would call: project item-add 4 --owner sh4i-yurei --url NEW_ISSUE_URL\n",
+            "Would add NEW_ISSUE_URL to board sh4i-yurei/4 as the account of GH_TOKEN\n",
             result.stdout,
         )
 
@@ -987,7 +953,7 @@ class IssueOpen(unittest.TestCase):
         result = self.run_open(data, "--dry-run")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(
-            "Would call: project item-add 4 --owner sh4i-yurei --url NEW_ISSUE_URL\n",
+            "Would add NEW_ISSUE_URL to board sh4i-yurei/4 as the account of GH_TOKEN\n",
             result.stdout,
         )
 
@@ -1050,7 +1016,7 @@ class IssueOpen(unittest.TestCase):
 
     def test_post_creation_failure_reports_completed_and_uncompleted_steps(self):
         self.state["failure"] = {
-            "prefix": ["project", "item-add"],
+            "prefix": ["api", "graphql", "-f", f"query={issue_tool.ADD_CARD}"],
             "message": "board unavailable",
         }
         self.save()
@@ -1067,7 +1033,7 @@ class IssueOpen(unittest.TestCase):
     def test_new_issue_found_on_board_after_add_failure(self):
         self.fail_board_add(
             "GraphQL: Content already exists in this project (addProjectV2ItemById)",
-            url=f"https://github.com/{REPO}/issues/99",
+            content="I_99",
         )
         result = self.run_open(self.valid())
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -1078,19 +1044,13 @@ class IssueOpen(unittest.TestCase):
         self.assertIn(f"url=https://github.com/{REPO}/issues/99", lookup[1]["args"])
         self.assertIn("owner=sh4i-yurei", lookup[1]["args"])
         self.assertIn("number=2", lookup[1]["args"])
-        edit = next(
-            call
-            for call in self.calls()
-            if call["args"][:2] == ["project", "item-edit"]
-        )
-        self.assertEqual(
-            edit["args"][edit["args"].index("--id") + 1], "PVTI_lAHODeM_nM4Bo2B8zhE6DaM"
-        )
+        edit = next(w for w in card_writes(self.calls()) if w[0] == "set")
+        self.assertEqual(edit[2], "PVTI_lAHODeM_nM4Bo2B8zhE6DaM")
 
     def test_other_board_card_before_mapped_card_after_add_failure(self):
         self.fail_board_add(
             "GraphQL: Content already exists in this project (addProjectV2ItemById)",
-            url=f"https://github.com/{REPO}/issues/99",
+            content="I_99",
         )
         answer = json.loads((FIXTURES / "card-query.json").read_text())
         answer["data"]["resource"]["projectItems"]["nodes"].insert(
@@ -1102,15 +1062,8 @@ class IssueOpen(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("found new issue already on board\n", result.stdout)
         self.assertIn("set new issue Status Backlog\n", result.stdout)
-        edit = next(
-            call
-            for call in self.calls()
-            if call["args"][:2] == ["project", "item-edit"]
-        )
-        self.assertEqual(
-            edit["args"][edit["args"].index("--id") + 1],
-            "PVTI_lAHODeM_nM4Bo2B8zhE6DaM",
-        )
+        edit = next(w for w in card_writes(self.calls()) if w[0] == "set")
+        self.assertEqual(edit[2], "PVTI_lAHODeM_nM4Bo2B8zhE6DaM")
 
     def test_stray_found_on_board_after_add_failure(self):
         self.fail_board_add(
@@ -1184,87 +1137,26 @@ class IssueOpen(unittest.TestCase):
                     "repos/sh4i-yurei/.github/contents/.github/ISSUE_TEMPLATE/feature.yml",
                 ],
                 ["api", f"repos/{REPO}/issues", "--method", "POST", "--input", "-"],
-                [
-                    "project",
-                    "item-add",
-                    "2",
-                    "--owner",
-                    "sh4i-yurei",
-                    "--url",
-                    f"https://github.com/{REPO}/issues/99",
-                    "--format",
-                    "json",
-                ],
-                [
-                    "project",
-                    "item-edit",
-                    "--id",
-                    "PVTI_NEW",
-                    "--project-id",
-                    "PVT_kwHODeM_nM4Bo2B8",
-                    "--field-id",
-                    "PVTSSF_lAHODeM_nM4Bo2B8zhnUO3k",
-                    "--single-select-option-id",
-                    "f75ad846",
-                    "--format",
-                    "json",
-                ],
-                [
-                    "project",
-                    "item-add",
-                    "2",
-                    "--owner",
-                    "sh4i-yurei",
-                    "--url",
-                    f"https://github.com/{REPO}/issues/18",
-                    "--format",
-                    "json",
-                ],
-                [
-                    "project",
-                    "item-edit",
-                    "--id",
-                    "PVTI_NEW",
-                    "--project-id",
-                    "PVT_kwHODeM_nM4Bo2B8",
-                    "--field-id",
-                    "PVTSSF_lAHODeM_nM4Bo2B8zhnUO3k",
-                    "--single-select-option-id",
-                    "f75ad846",
-                    "--format",
-                    "json",
-                ],
-                [
-                    "project",
-                    "item-add",
-                    "2",
-                    "--owner",
-                    "sh4i-yurei",
-                    "--url",
-                    f"https://github.com/{REPO}/issues/12",
-                    "--format",
-                    "json",
-                ],
-                [
-                    "project",
-                    "item-edit",
-                    "--id",
-                    "PVTI_NEW",
-                    "--project-id",
-                    "PVT_kwHODeM_nM4Bo2B8",
-                    "--field-id",
-                    "PVTSSF_lAHODeM_nM4Bo2B8zhnUO3k",
-                    "--single-select-option-id",
-                    "f75ad846",
-                    "--format",
-                    "json",
-                ],
+            ],
+        )
+
+        board = "PVT_kwHODeM_nM4Bo2B8"
+        status = "PVTSSF_lAHODeM_nM4Bo2B8zhnUO3k"
+        self.assertEqual(
+            card_writes(self.calls()),
+            [
+                ("add", board, "I_99"),
+                ("set", board, "PVTI_NEW", status, "f75ad846"),
+                ("add", board, "I_18"),
+                ("set", board, "PVTI_NEW", status, "f75ad846"),
+                ("add", board, "I_12"),
+                ("set", board, "PVTI_NEW", status, "f75ad846"),
             ],
         )
 
     def test_link_responses_keep_completed_text_when_status_fails(self):
         self.state["failure"] = {
-            "prefix": ["project", "item-edit"],
+            "prefix": ["api", "graphql", "-f", f"query={issue_tool.SET_CARD}"],
             "message": "HTTP 502",
         }
         self.save()
@@ -1314,7 +1206,7 @@ class IssueOpen(unittest.TestCase):
 
     def test_status_failure_reports_board_add_as_completed(self):
         self.state["failure"] = {
-            "prefix": ["project", "item-edit"],
+            "prefix": ["api", "graphql", "-f", f"query={issue_tool.SET_CARD}"],
             "message": "status unavailable",
         }
         self.save()
@@ -1335,9 +1227,9 @@ class IssueOpen(unittest.TestCase):
 
     def item_edits(self):
         return [
-            (call["args"][7], call["args"][9])
-            for call in self.calls()
-            if call["args"][:2] == ["project", "item-edit"]
+            (write[3], write[4])
+            for write in card_writes(self.calls())
+            if write[0] == "set"
         ]
 
     def test_dry_run_with_priority_names_it_for_the_new_issue_only(self):
@@ -1346,13 +1238,13 @@ class IssueOpen(unittest.TestCase):
         self.assertEqual(
             result.stdout.splitlines()[-7:],
             [
-                "Would call: project item-add 2 --owner sh4i-yurei --url NEW_ISSUE_URL",
-                "Would call: project item-edit Status Backlog on new issue; leave Size, Estimate and Iteration empty",
-                "Would call: project item-edit Priority P2 on new issue",
-                "Would call: project item-add 2 --owner sh4i-yurei --url https://github.com/sh4i-yurei/claude-config/issues/18",
-                "Would call: project item-edit Status Backlog on stray #18",
-                "Would call: project item-add 2 --owner sh4i-yurei --url https://github.com/sh4i-yurei/claude-config/issues/12",
-                "Would call: project item-edit Status Backlog on stray #12",
+                "Would add NEW_ISSUE_URL to board sh4i-yurei/2 as the account of GH_TOKEN",
+                "Would set Status Backlog on new issue as the account of GH_TOKEN; leave Size, Estimate and Iteration empty",
+                "Would set Priority P2 on new issue as the account of GH_TOKEN",
+                "Would add https://github.com/sh4i-yurei/claude-config/issues/18 to board sh4i-yurei/2 as the account of GH_TOKEN",
+                "Would set Status Backlog on stray #18 as the account of GH_TOKEN",
+                "Would add https://github.com/sh4i-yurei/claude-config/issues/12 to board sh4i-yurei/2 as the account of GH_TOKEN",
+                "Would set Status Backlog on stray #12 as the account of GH_TOKEN",
             ],
         )
         reads = self.priority_reads()
@@ -1366,9 +1258,9 @@ class IssueOpen(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(
             result.stdout.splitlines()[-5],
-            "Would call: project item-edit Status Backlog on new issue; leave Priority, Size, Estimate and Iteration empty",
+            "Would set Status Backlog on new issue as the account of GH_TOKEN; leave Priority, Size, Estimate and Iteration empty",
         )
-        self.assertNotIn("item-edit Priority", result.stdout)
+        self.assertNotIn("Would set Priority", result.stdout)
         self.assertEqual(self.priority_reads(), [])
 
     def test_open_sets_each_priority_on_the_new_issue_only(self):
@@ -1466,14 +1358,16 @@ class IssueOpen(unittest.TestCase):
     def test_priority_failure_is_reported_between_status_and_strays(self):
         self.state["failure"] = {
             "prefix": [
-                "project",
-                "item-edit",
-                "--id",
-                "PVTI_NEW",
-                "--project-id",
-                "PVT_kwHODeM_nM4Bo2B8",
-                "--field-id",
-                "PVTSSF_lAHODeM_nM4Bo2B8zhnUO5M",
+                "api",
+                "graphql",
+                "-f",
+                f"query={issue_tool.SET_CARD}",
+                "-f",
+                "board=PVT_kwHODeM_nM4Bo2B8",
+                "-f",
+                "item=PVTI_NEW",
+                "-f",
+                "field=PVTSSF_lAHODeM_nM4Bo2B8zhnUO5M",
             ],
             "message": "priority unavailable",
         }
@@ -1490,19 +1384,13 @@ class IssueOpen(unittest.TestCase):
         )
 
     def test_priority_is_set_on_a_card_found_after_the_add_failed(self):
-        self.fail_board_add(
-            "item already exists", url=f"https://github.com/{REPO}/issues/99"
-        )
+        self.fail_board_add("item already exists", content="I_99")
         result = self.run_open(self.valid('priority = "P1"'))
         self.assertEqual(result.returncode, 0, result.stdout)
-        edits = [
-            call["args"]
-            for call in self.calls()
-            if call["args"][:2] == ["project", "item-edit"]
-        ]
-        self.assertEqual(edits[1][7], "PVTSSF_lAHODeM_nM4Bo2B8zhnUO5M")
-        self.assertEqual(edits[1][3], edits[0][3])
-        self.assertNotEqual(edits[1][3], "PVTI_NEW")
+        edits = [w for w in card_writes(self.calls()) if w[0] == "set"]
+        self.assertEqual(edits[1][3], "PVTSSF_lAHODeM_nM4Bo2B8zhnUO5M")
+        self.assertEqual(edits[1][2], edits[0][2])
+        self.assertNotEqual(edits[1][2], "PVTI_NEW")
 
 
 class Validate(unittest.TestCase):
@@ -1556,9 +1444,7 @@ class Validate(unittest.TestCase):
         for choice in (1, ""):
             with self.subTest(choice=choice):
                 self.assertEqual(
-                    issue_tool.validate(
-                        self.data(body={"done": [choice]}), self.FORM
-                    ),
+                    issue_tool.validate(self.data(body={"done": [choice]}), self.FORM),
                     ["body.done has an empty or nontext choice"],
                 )
 
@@ -1566,9 +1452,7 @@ class Validate(unittest.TestCase):
         for milestone in (0, "", ["1.0"]):
             with self.subTest(milestone=milestone):
                 self.assertEqual(
-                    issue_tool.validate(
-                        self.data(milestone=milestone), scopes=set()
-                    ),
+                    issue_tool.validate(self.data(milestone=milestone), scopes=set()),
                     ["milestone must be a title or positive number"],
                 )
 

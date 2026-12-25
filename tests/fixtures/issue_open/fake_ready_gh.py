@@ -114,6 +114,10 @@ if args[:1] == ["api"]:
             }
             print(json.dumps(answer))
             sys.exit(0)
+        if query.startswith("mutation(") and "updateProjectV2ItemFieldValue(" in query:
+            answer = {"updateProjectV2ItemFieldValue": {"clientMutationId": None}}
+            print(json.dumps({"data": answer}))
+            sys.exit(0)
         if (
             not query.startswith("query(")
             or "resource(" not in query
@@ -240,8 +244,6 @@ if args[:1] == ["api"]:
     else:
         print("unexpected API " + endpoint, file=sys.stderr)
         sys.exit(1)
-elif args[:2] == ["project", "item-edit"]:
-    result = {}
 else:
     print("unexpected command " + repr(args), file=sys.stderr)
     sys.exit(1)
