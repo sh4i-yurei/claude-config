@@ -391,7 +391,9 @@ GH_FLAG_TABLES = {
 PUSH_REASON = (
     "Name the branch: git push [-u] origin <branch> or <source>:<destination>."
 )
-STRICT_PUSH_REASON = "Only Claude pushes: commit on the named branch and stop."
+STRICT_PUSH_REASON = (
+    "Only the project's owner pushes: commit on the named branch and stop."
+)
 STRICT_ALIAS_REASON = (
     "Git aliases are refused under the strict policy, because one can hide a push: "
     "run the command it stands for."
@@ -1716,6 +1718,18 @@ def script_problem(script, cwd, agent):
     return None
 
 
+def policy(arguments):
+    """Choose the rules: a builder seat gets the strict ones on Claude too.
+
+    OpenRig names a seat <pod>-<member>@<rig> and every builder's member is "builder".
+    The name comes from this process's environment, which a command can't change.
+    """
+    seat = os.environ.get("OPENRIG_SESSION_NAME", "").partition("@")[0]
+    if arguments == ["--agent", "claude"] and not seat.endswith("-builder"):
+        return "claude"
+    return "strict"
+
+
 def main():
     try:
         global bashlex, bashlex_compat, DEADLINE
@@ -1753,8 +1767,7 @@ def main():
         if len(cmd.encode("utf-8")) > MAX_COMMAND_BYTES:
             deny("Command is too large to judge.")
             return 0
-        agent = "claude" if sys.argv[1:] == ["--agent", "claude"] else "strict"
-        reason = script_problem(cmd, cwd, agent)
+        reason = script_problem(cmd, cwd, policy(sys.argv[1:]))
         if reason:
             deny(reason)
     except Exception as exc:

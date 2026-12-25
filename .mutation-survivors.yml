@@ -716,6 +716,14 @@
   reason: os.environ.get with a None default returns None for an unset variable, and None and the empty string are both falsy, so the guard takes the same no-session-name branch and gives the same reply.
 - mutant: hooks.git-guard.x_rig_seat_problem__mutmut_15
   reason: os.environ.get without a default returns None for an unset variable, and None and the empty string are both falsy, so the guard takes the same no-session-name branch and gives the same reply.
+- mutant: hooks.git-guard.x_main__mutmut_3
+  reason: This gives the guard six seconds to judge a command instead of five, and only a test pinning that internal budget could tell them apart.
+- mutant: hooks.git-guard.x_policy__mutmut_10
+  reason: A session with no seat name gets the default, and neither the empty string nor this one ends in -builder.
+- mutant: hooks.git-guard.x_policy__mutmut_25
+  reason: Every rule compares the policy only with claude, so any other word gives the strict rules.
+- mutant: hooks.git-guard.x_policy__mutmut_26
+  reason: Every rule compares the policy only with claude, so any other word gives the strict rules.
 - mutant: tools.token-usage.weekly_log.x__highest_for__mutmut_13
   reason: Replacing > with >= only changes the result when two counted lines for one reset hold the same percentage, and then the highest is the same value either way.
 - mutant: tools.token-usage.weekly_log.x__record__mutmut_5
