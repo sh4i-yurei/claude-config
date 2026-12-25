@@ -1152,6 +1152,8 @@ I found the test result.
         config = {
             "agent": {
                 "command": "claude",
+                "model": "a-model",
+                "effort": "low",
                 "disallowed_tools": ["WebFetch", "WebSearch", "Task"],
             }
         }

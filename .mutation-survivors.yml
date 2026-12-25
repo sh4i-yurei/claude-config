@@ -457,6 +457,12 @@
   reason: >-
     For a proposed issue that is not an open blocker, report treats False and
     None identically: each prints unmet and prevents the Status write.
+- mutant: skills.research.scripts.research.x_run_agent__mutmut_99
+  reason: The pattern is matched without regard to case, so writing it in lower case matches the same names.
+- mutant: skills.research.scripts.research.x_run_agent__mutmut_115
+  reason: subprocess.run only tests whether check is true, and None is false like False.
+- mutant: skills.research.scripts.research.x_run_agent__mutmut_121
+  reason: subprocess.run's default for check is False, so leaving it out changes nothing.
 - mutant: skills.research.scripts.research.x_append_round__mutmut_4
   reason: >-
     Python's encoding lookup treats UTF-8 and utf-8 identically for reading.
