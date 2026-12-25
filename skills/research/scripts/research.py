@@ -386,6 +386,10 @@ def run_agent(
     root = root or vault_root()
     command = [
         config["agent"]["command"],
+        "--model",
+        config["agent"]["model"],
+        "--effort",
+        config["agent"]["effort"],
         "--safe-mode",
         "--restricted",
         "-p",
@@ -418,6 +422,8 @@ def run_agent(
         for name, value in os.environ.items()
         if not re.search(r"KEY|TOKEN|SECRET|PASSWORD|SESSION", name, re.IGNORECASE)
     }
+    # Claude Code puts this variable above --effort, so the caller's would win.
+    environment.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
     if run is not None:
         environment["RESEARCH_RUN"] = run
     completed = subprocess.run(
