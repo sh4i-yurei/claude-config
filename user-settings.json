@@ -63,6 +63,15 @@
             "command": "python3 ~/.claude/hooks/research-log.py"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c '[ -x ~/.local/bin/seat-handover ] && ~/.local/bin/seat-handover notice || true'",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [
@@ -71,6 +80,15 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/hooks/buildlog-stop.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c '[ -x ~/.local/bin/seat-handover ] && ~/.local/bin/seat-handover notice || true'",
             "timeout": 10
           }
         ]
