@@ -582,7 +582,7 @@ class IssueDebt(unittest.TestCase):
         code, output = self.run_command("debt", folder / G6C, "--dry-run")
         self.assertEqual(code, 0, output)
         create = self.planned(output)
-        self.assertIn(f"05_Agents/handoffs/{undated}", create["body"])
+        self.assertIn(undated, create["body"])
         self.assertEqual(len(self.changes(create)), 4)
 
     def test_directory_entry_does_not_hide_later_round_files(self):
@@ -680,9 +680,9 @@ class IssueDebt(unittest.TestCase):
             "Each finding above is fixed with a test, or closed in triage with the reason it stays.\n",
         )
         self.assertIn(
-            "### Project, step, and reason\n\nNon-blocking findings from G6c's review rounds 1 to 2 of #28, in 05_Agents/handoffs/"
+            "### Project, step, and reason\n\nNon-blocking findings from G6c's review rounds 1 to 2 of #28, in "
             + ROUND1
-            + " and 05_Agents/handoffs/"
+            + " and "
             + G6C
             + ".",
             create["body"],
@@ -1177,13 +1177,28 @@ class IssueDebt(unittest.TestCase):
         )
         self.no_writes()
 
+    def test_public_repository_refuses_a_review_that_quotes_a_vault_path(self):
+        folder = self.rounds("one-round", G6D)
+        for options in ((), ("--dry-run",)):
+            with self.subTest(options=options):
+                self.assertEqual(
+                    self.run_command("debt", folder / G6D, *options),
+                    (
+                        2,
+                        "sh4i-yurei/claude-config is public, so its issue can't name the vault: Second_Brain, 20_Buildlogs. Describe a folder or note in words, and put [[...]] that is code in a fenced code block.\n",
+                    ),
+                )
+                self.no_writes()
+
     def test_single_round_keeps_existing_issue_shape(self):
+        self.state["repository"] = {"private": True}
+        self.save()
         folder = self.rounds("one-round", G6D)
         code, output = self.run_command("debt", folder / G6D, "--dry-run")
         self.assertEqual(code, 0, output)
         create = self.planned(output)
         self.assertIn(
-            f"Non-blocking findings from G6d's round 1 review of #36, in 05_Agents/handoffs/{G6D}.",
+            f"Non-blocking findings from G6d's round 1 review of #36, in {G6D}.",
             create["body"],
         )
         changes = self.changes(create)
@@ -1205,7 +1220,7 @@ class IssueDebt(unittest.TestCase):
         self.assertEqual(code, 0, output)
         create = self.planned(output)
         self.assertIn(
-            f"Non-blocking findings from G6c's review rounds 1 to 3 of #28, in 05_Agents/handoffs/{ROUND1}, 05_Agents/handoffs/{G6C} and 05_Agents/handoffs/{third}.",
+            f"Non-blocking findings from G6c's review rounds 1 to 3 of #28, in {ROUND1}, {G6C} and {third}.",
             create["body"],
         )
         self.assertEqual(len(self.changes(create)), 6)

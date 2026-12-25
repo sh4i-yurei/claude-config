@@ -356,6 +356,8 @@ if args[:1] == ["api"]:
             result = fixture("milestones")
         elif endpoint.endswith("/labels"):
             result = fixture("labels")
+        elif endpoint == "repos/sh4i-yurei/workflow-engine":
+            result = state.get("repository", fixture("repository"))
         elif endpoint == "repos/sh4i-yurei/claude-config/issues/20":
             result = fixture("issue-20")
         elif endpoint == "repos/sh4i-yurei/claude-config/issues/22":
