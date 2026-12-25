@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import itertools
 import json
 import importlib.util
 import os
@@ -70,6 +71,142 @@ def in_process_decision(command, agent, cwd="/tmp"):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
+
+
+def hook_decision(command, agent, cwd):
+    """Judge one Bash command with the whole hook."""
+    return hook_event(
+        {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}, agent
+    )
+
+
+def hook_event(event, agent="claude"):
+    """Run the whole hook in this process, from the event to the printed refusal.
+
+    Each run of the hook wraps bashlex's heredoc reader and sets the guard's deadline,
+    so both are put back.
+    """
+    output = io.StringIO()
+    with (
+        patch.object(sys, "stdin", io.StringIO(json.dumps(event))),
+        patch.object(sys, "stdout", output),
+        patch.object(sys, "argv", [str(HOOK), "--agent", agent]),
+        patch.object(bashlex.heredoc, "makeheredoc", bashlex.heredoc.makeheredoc),
+        patch.object(GUARD, "DEADLINE", None),
+    ):
+        status = GUARD.main()
+    assert status == 0, status
+    if not output.getvalue():
+        return None
+    return json.loads(output.getvalue())["hookSpecificOutput"][
+        "permissionDecisionReason"
+    ]
+
+
+class HookEventTests(unittest.TestCase):
+    MALFORMED = "Guard error: ValueError: event lacks tool_name, tool_input, or cwd"
+    NO_COMMAND = "Guard error: ValueError: event lacks a command"
+
+    def bash(self, command):
+        return {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/"}
+
+    def test_malformed_event_is_refused(self):
+        good = self.bash("git status")
+        self.assertIsNone(hook_event(good))
+        for event in ([], "git status", None):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    hook_event(event),
+                    "Guard error: ValueError: event must be an object",
+                )
+        for change in (
+            {"tool_name": ""},
+            {"tool_name": 5},
+            {"tool_name": None},
+            {"tool_input": "git status"},
+            {"tool_input": None},
+            {"cwd": ""},
+            {"cwd": 5},
+            {"cwd": None},
+        ):
+            with self.subTest(change=change):
+                self.assertEqual(hook_event({**good, **change}), self.MALFORMED)
+        for key in good:
+            with self.subTest(missing=key):
+                event = {name: value for name, value in good.items() if name != key}
+                self.assertEqual(hook_event(event), self.MALFORMED)
+
+    def test_other_tools_are_not_judged(self):
+        push = "git push --force origin main"
+        for tool, tool_input in (
+            ("Write", {"file_path": "/x", "content": push}),
+            ("Write", {"command": push}),
+            ("apply_patch", {"command": push}),
+        ):
+            with self.subTest(tool=tool, tool_input=tool_input):
+                self.assertIsNone(
+                    hook_event(
+                        {"tool_name": tool, "tool_input": tool_input, "cwd": "/"}
+                    )
+                )
+
+    def test_apply_patch_needs_a_command(self):
+        for tool_input in ({}, {"command": ["x"]}, {"command": None}):
+            with self.subTest(tool_input=tool_input):
+                self.assertEqual(
+                    hook_event(
+                        {
+                            "tool_name": "apply_patch",
+                            "tool_input": tool_input,
+                            "cwd": "/",
+                        }
+                    ),
+                    "Guard error: ValueError: apply_patch event lacks a command",
+                )
+
+    def test_bash_needs_a_command(self):
+        self.assertEqual(
+            hook_event({"tool_name": "Bash", "tool_input": {}, "cwd": "/"}),
+            self.NO_COMMAND,
+        )
+        for command in (None, "", "  ", 5, [], ["git", 5], {"git": "status"}):
+            with self.subTest(command=command):
+                self.assertEqual(hook_event(self.bash(command)), self.NO_COMMAND)
+
+    def test_command_given_as_words(self):
+        self.assertIsNone(hook_event(self.bash(["git", "status"])))
+        self.assertIsNone(hook_event(self.bash(["echo", "a; git push --force"])))
+        refusal = hook_event(self.bash("git push --force origin feature/test"))
+        self.assertIn("orce", refusal)
+        self.assertEqual(
+            hook_event(self.bash(["git", "push", "--force", "origin", "feature/test"])),
+            refusal,
+        )
+
+    def test_command_that_takes_too_long_to_judge_is_refused(self):
+        for seconds, reason in (
+            (0, None),
+            (
+                60,
+                "Guard error: TimeoutError: Command was too complex to judge in time.",
+            ),
+        ):
+            clock = itertools.chain([1000], itertools.repeat(1000 + seconds))
+            with (
+                self.subTest(seconds=seconds),
+                patch.object(GUARD.time, "monotonic", side_effect=clock),
+            ):
+                self.assertEqual(hook_event(self.bash("git status")), reason)
+
+    def test_command_size_limit_counts_bytes(self):
+        limit = 65536
+        for command, reason in (
+            ("echo " + "a" * (limit - 5), None),
+            ("echo " + "a" * (limit - 4), "Command is too large to judge."),
+            ("echo " + "é" * (limit // 2), "Command is too large to judge."),
+        ):
+            with self.subTest(characters=len(command)):
+                self.assertEqual(hook_event(self.bash(command)), reason)
 
 
 class VaultGuardTests(unittest.TestCase):
@@ -533,7 +670,9 @@ class VaultGuardInProcessTests(VaultGuardTests):
     decision = staticmethod(in_process_decision)
 
     def test_strict_push_and_ref_update_commands(self):
-        refusal = "Only Claude pushes: commit on the named branch and stop."
+        refusal = (
+            "Only the project's owner pushes: commit on the named branch and stop."
+        )
         with tempfile.TemporaryDirectory() as root:
             repository = Path(root) / "feature"
             subprocess.run(
@@ -972,7 +1111,7 @@ class VaultGuardInProcessTests(VaultGuardTests):
                 in_process_decision(
                     "git -Cfeature push origin feature/x", "strict", root
                 ),
-                "Only Claude pushes: commit on the named branch and stop.",
+                "Only the project's owner pushes: commit on the named branch and stop.",
             )
 
     def test_known_global_options_are_not_unknown_for_push(self):
@@ -1201,7 +1340,7 @@ class VaultGuardInProcessTests(VaultGuardTests):
             )
 
     def test_strict_push_priorities_and_claude_refspecs(self):
-        strict = "Only Claude pushes: commit on the named branch and stop."
+        strict = "Only the project's owner pushes: commit on the named branch and stop."
         force = "Force pushes are refused."
         old = (
             "Name the branch: git push [-u] origin <branch> or <source>:<destination>."
@@ -1396,7 +1535,7 @@ class VaultGuardInProcessTests(VaultGuardTests):
                     "second-brain",
                     "strict",
                     "git push -q origin main",
-                    "Only Claude pushes: commit on the named branch and stop.",
+                    "Only the project's owner pushes: commit on the named branch and stop.",
                 ),
             )
             for name, agent, command, expected in cases:
@@ -1910,7 +2049,7 @@ class VaultGuardInProcessTests(VaultGuardTests):
                         if "seat" in case:
                             os.environ["OPENRIG_SESSION_NAME"] = case["seat"]
                         try:
-                            reason = in_process_decision(
+                            reason = hook_decision(
                                 command, agent, str(paths[case["cwd"]])
                             )
                         finally:
@@ -1986,6 +2125,10 @@ class VaultGuardInProcessTests(VaultGuardTests):
                             elif label.startswith("codex option without value "):
                                 word = label.removeprefix("codex option without value ")
                                 expected = f"The guard can't judge this codex command: the option {word} has no value."
+                            elif label == "owner pushes":
+                                expected = "Only the project's owner pushes: commit on the named branch and stop."
+                            elif label == "git alias":
+                                expected = "Git aliases are refused under the strict policy, because one can hide a push: run the command it stands for."
                             elif label == "force push":
                                 expected = "Force pushes are refused."
                             elif label.startswith("unknown rig option "):

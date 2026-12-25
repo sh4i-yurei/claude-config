@@ -447,6 +447,14 @@ for cwd, cmd, who, reason, seat in issue_tool_reason_cases:
         assert decision["permissionDecisionReason"] == (
             f"The guard can't judge this codex command: the option {word} has no value."
         ), (cmd, decision)
+    elif reason == "owner pushes":
+        assert decision["permissionDecisionReason"] == (
+            "Only the project's owner pushes: commit on the named branch and stop."
+        ), (cmd, decision)
+    elif reason == "git alias":
+        assert decision["permissionDecisionReason"] == (
+            "Git aliases are refused under the strict policy, because one can hide a push: run the command it stands for."
+        ), (cmd, decision)
     elif reason == "force push":
         assert decision["permissionDecisionReason"] == "Force pushes are refused.", (
             cmd,
@@ -643,7 +651,7 @@ assert run.returncode == 0 and run.stdout == "" and not run.stderr, run
 assert time.monotonic() - start < 2, "git-heavy 50 KB command exceeded two seconds"
 
 for cmd, phrase in (
-    ("git push", "Only Claude pushes"),
+    ("git push", "Only the project's owner pushes"),
     ("gh run rerun 1", "Allowed gh commands"),
 ):
     event = {"tool_name": "Bash", "cwd": INFRA, "tool_input": {"command": cmd}}

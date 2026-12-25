@@ -169,7 +169,7 @@ for one outside our boards, as described in [Opening an issue from a file](#open
 Issue reads, issue comments, edits and closes, and writes to other API endpoints remain
 available under each agent's other guard rules.
 For every agent, the guard also refuses `git commit` in the shared vault checkout, found at `SECOND_BRAIN` or `~/Documents/Second_Brain`, and names `vault-commit`, because every session shares that checkout's index; worktrees and clones of the vault have their own index and stay allowed.
-Under the strict policy the guard refuses every push, including git send-pack and git http-push, and any git alias, because only Claude pushes and an alias can hide a push.
+Under the strict policy the guard refuses every push, including git send-pack and git http-push, and any git alias, because only a project's owner pushes and an alias can hide a push.
 Under both policies the guard refuses git worktree remove with --force while the worktree holds modified or untracked files, because they exist nowhere else.
 The guard refuses AI attribution in a commit message it can read.
 The guard refuses a new queue task without a project tag and an item tag.
@@ -188,8 +188,10 @@ or a flag needed to judge a command is refused as unjudgeable. Local aliases fro
 
 Claude Code's `~/.claude/settings.json` registers it for Bash PreToolUse with
 `--agent claude`. Codex's `~/Documents/codex-config/hooks.json` registers the same hook for
-PreToolUse with a 10-second timeout and no agent flag, so the strict rules apply. The
-flag selects a rule set; GitHub repository rules enforce protected branches.
+PreToolUse with a 10-second timeout and no agent flag, so the strict rules apply. They
+also apply to a builder seat on Claude, which the guard knows by an `OPENRIG_SESSION_NAME`
+whose part before the `@` ends in `-builder`. The flag and the name select a rule set;
+GitHub repository rules enforce protected branches.
 
 The guard parses simple commands, lists, pipelines, groups, loops, substitutions,
 and redirects. It follows scripts passed to `bash` or `sh` with a short `-c`

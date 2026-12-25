@@ -31,6 +31,10 @@ FOLDERS = (
 # mutmut, even though HOME no longer points at the real home folder.
 os.environ.setdefault("PYTHONUSERBASE", site.getuserbase())
 
+# A builder seat runs these tests too, and the guard judges a command by the seat's
+# name, so each test sets the name it needs.
+os.environ.pop("OPENRIG_SESSION_NAME", None)
+
 SESSION_FOLDER = tempfile.mkdtemp(prefix="claude-config-tests-")
 atexit.register(shutil.rmtree, SESSION_FOLDER, True)
 for name, subfolder in FOLDERS:
