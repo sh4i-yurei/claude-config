@@ -16,7 +16,10 @@ from unittest.mock import patch
 from pathlib import Path
 
 
-HOOK = Path(__file__).resolve().parents[1] / "hooks/git-guard.py"
+ROOT = Path(__file__).resolve().parents[1]
+HOOK = ROOT / "hooks/git-guard.py"
+SOURCE_ROOT = ROOT.parent if ROOT.name == "mutants" else ROOT
+SOURCE_HOOK = SOURCE_ROOT / "hooks/git-guard.py"
 sys.path.insert(0, str(HOOK.parent))
 SPEC = importlib.util.spec_from_file_location("hooks.git-guard", HOOK)
 GUARD = importlib.util.module_from_spec(SPEC)
@@ -37,7 +40,7 @@ ATTRIBUTION = (
 
 def decision(command, agent, cwd="/tmp"):
     event = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd}
-    argv = [sys.executable, str(HOOK)]
+    argv = [sys.executable, str(SOURCE_HOOK)]
     if agent == "claude":
         argv += ["--agent", "claude"]
     result = subprocess.run(

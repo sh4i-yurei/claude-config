@@ -3,6 +3,9 @@ from pathlib import Path
 import pytest
 
 HOOK = os.path.join(os.path.dirname(__file__), "..", "hooks", "git-guard.py")
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE_ROOT = ROOT.parent if ROOT.name == "mutants" else ROOT
+SOURCE_HOOK = str(SOURCE_ROOT / "hooks/git-guard.py")
 
 
 def help_flags(output):
@@ -355,7 +358,7 @@ def test_guard_decision(want, cwd, cmd, who, seat):
     if seat is not None:
         env["OPENRIG_SESSION_NAME"] = seat
     run = subprocess.run(
-        [sys.executable, HOOK]
+        [sys.executable, SOURCE_HOOK]
         + (["--agent", who] if who in ("claude", "other") else []),
         input=json.dumps(event),
         capture_output=True,
@@ -379,7 +382,7 @@ for cwd, cmd, who, reason, seat in issue_tool_reason_cases:
     if seat is not None:
         env["OPENRIG_SESSION_NAME"] = seat
     run = subprocess.run(
-        [sys.executable, HOOK, "--agent", who],
+        [sys.executable, SOURCE_HOOK, "--agent", who],
         input=json.dumps(event),
         capture_output=True,
         text=True,
@@ -536,7 +539,7 @@ for cwd, cmd, who, reason, seat in issue_tool_reason_cases:
 # Failures in the hook must be valid deny decisions, including an import failure.
 for raw in ("{}", "[]", "not-json", json.dumps({"cwd": INFRA, "tool_input": {}})):
     run = subprocess.run(
-        [sys.executable, HOOK], input=raw, capture_output=True, text=True
+        [sys.executable, SOURCE_HOOK], input=raw, capture_output=True, text=True
     )
     assert run.returncode == 0 and not run.stderr, (run.returncode, run.stderr)
     decision = json.loads(run.stdout)["hookSpecificOutput"]
@@ -583,7 +586,7 @@ codex_events = [
 for expected, event in codex_events:
     event = {**codex_envelope, **event}
     run = subprocess.run(
-        [sys.executable, HOOK],
+        [sys.executable, SOURCE_HOOK],
         input=json.dumps(event),
         capture_output=True,
         text=True,
@@ -597,7 +600,7 @@ with tempfile.TemporaryDirectory(
 ) as empty:
     copy = Path(empty) / "nested" / "guard.py"
     copy.parent.mkdir()
-    copy.write_text(Path(HOOK).read_text())
+    copy.write_text(Path(SOURCE_HOOK).read_text())
     run = subprocess.run(
         [sys.executable, str(copy)],
         input=json.dumps(
@@ -615,16 +618,11 @@ with tempfile.TemporaryDirectory(
     assert decision["permissionDecision"] == "deny", decision
     assert "error" in decision["permissionDecisionReason"].lower(), decision
 
-PERFORMANCE_HOOK = (
-    str(Path(HOOK).resolve().parents[1].parent / "hooks/git-guard.py")
-    if Path(__file__).resolve().parents[1].name == "mutants"
-    else HOOK
-)
 command = "echo '" + "x" * 51200 + "'"
 event = {"tool_name": "Bash", "cwd": INFRA, "tool_input": {"command": command}}
 start = time.monotonic()
 run = subprocess.run(
-    [sys.executable, PERFORMANCE_HOOK],
+    [sys.executable, SOURCE_HOOK],
     input=json.dumps(event),
     capture_output=True,
     text=True,
@@ -636,7 +634,7 @@ command = "git merge x; " * 3900
 event = {"tool_name": "Bash", "cwd": INFRA, "tool_input": {"command": command}}
 start = time.monotonic()
 run = subprocess.run(
-    [sys.executable, PERFORMANCE_HOOK],
+    [sys.executable, SOURCE_HOOK],
     input=json.dumps(event),
     capture_output=True,
     text=True,
@@ -650,7 +648,7 @@ for cmd, phrase in (
 ):
     event = {"tool_name": "Bash", "cwd": INFRA, "tool_input": {"command": cmd}}
     run = subprocess.run(
-        [sys.executable, HOOK],
+        [sys.executable, SOURCE_HOOK],
         input=json.dumps(event),
         capture_output=True,
         text=True,

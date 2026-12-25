@@ -15,6 +15,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "hooks/git-guard.py"
+SOURCE_ROOT = ROOT.parent if ROOT.name == "mutants" else ROOT
+SOURCE_HOOK = SOURCE_ROOT / "hooks/git-guard.py"
 FEATURE = str(ROOT)
 FORCE = "git push --for" + "ce origin x"
 
@@ -63,7 +65,7 @@ def decision(command, cwd=None, agent="claude"):
     cwd = FEATURE if cwd is None else cwd
     event = {"tool_name": "Bash", "cwd": cwd, "tool_input": {"command": command}}
     result = subprocess.run(
-        [sys.executable, str(HOOK), "--agent", agent],
+        [sys.executable, str(SOURCE_HOOK), "--agent", agent],
         input=json.dumps(event),
         text=True,
         capture_output=True,
