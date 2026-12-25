@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "tools/workflow"))
 sys.path.insert(0, str(ROOT))
 import tools.workflow.issue as issue_tool
 import config as workflow_config
+from tests.fixtures.card_account import card_writes
 
 
 class IssueReady(unittest.TestCase):
@@ -220,7 +221,7 @@ class IssueReady(unittest.TestCase):
             any(
                 "linkedBranches" in " ".join(call["args"])
                 or "/pulls?" in " ".join(call["args"])
-                or call["args"][:2] == ["project", "item-edit"]
+                or card_writes([call])
                 for call in self.calls()
             )
         )
@@ -372,9 +373,7 @@ class IssueReady(unittest.TestCase):
             (result.returncode, result.stdout),
             (2, "API rate limit already exceeded for user ID 232996764.\n"),
         )
-        self.assertFalse(
-            any(call["args"][:2] == ["project", "item-edit"] for call in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_proposed_help_keeps_stacked_help(self):
         output = io.StringIO()
@@ -440,9 +439,7 @@ class IssueReady(unittest.TestCase):
                 "repos/sh4i-yurei/claude-config/pulls?state=open&head=sh4i-yurei%3Aagent%2F22-ready-check"
             ],
         )
-        self.assertFalse(
-            any(call["args"][:2] == ["project", "item-edit"] for call in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_stacked_accepts_open_closing_pull_in_repository(self):
         self.closing_setup()
@@ -466,9 +463,7 @@ class IssueReady(unittest.TestCase):
                 ],
             ),
         )
-        self.assertFalse(
-            any(call["args"][:2] == ["project", "item-edit"] for call in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_stacked_rejects_merged_closing_pull(self):
         self.closing_setup()
@@ -612,9 +607,7 @@ class IssueReady(unittest.TestCase):
             (result.returncode, result.stdout),
             (2, "API rate limit already exceeded for user ID 232996764.\n"),
         )
-        self.assertFalse(
-            any(call["args"][:2] == ["project", "item-edit"] for call in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_proposed_with_does_not_read_closing_pulls(self):
         self.proposed_setup()
@@ -878,9 +871,7 @@ class IssueReady(unittest.TestCase):
             (result.returncode, result.stdout),
             (2, "API rate limit already exceeded for user ID 232996764.\n"),
         )
-        self.assertFalse(
-            any(call["args"][:2] == ["project", "item-edit"] for call in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_board_read_uses_one_graphql_request_with_mapped_variables(self):
         result = self.run_ready("23", "--check")
@@ -926,9 +917,7 @@ class IssueReady(unittest.TestCase):
             (result.returncode, result.stdout),
             (2, "API rate limit already exceeded for user ID 232996764.\n"),
         )
-        self.assertFalse(
-            any(call["args"][:2] == ["project", "item-edit"] for call in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_graphql_reports_each_error_message_in_order(self):
         self.state["graphql_error"] = ["first GitHub message", "second GitHub message"]
@@ -1057,12 +1046,7 @@ class IssueReady(unittest.TestCase):
                     (result.returncode, result.stdout),
                     (2, f"{REPO}#23 is not on its repository's board\n"),
                 )
-                self.assertFalse(
-                    any(
-                        call["args"][:2] == ["project", "item-edit"]
-                        for call in self.calls()
-                    )
-                )
+                self.assertEqual(card_writes(self.calls()), [])
 
     def test_other_board_cards_do_not_block_ready_check(self):
         base = json.loads((FIXTURES / "card-query.json").read_text())
@@ -1105,9 +1089,7 @@ class IssueReady(unittest.TestCase):
         self.assertEqual(
             (result.returncode, result.stdout), (2, "board card is incomplete\n")
         )
-        self.assertFalse(
-            any(call["args"][:2] == ["project", "item-edit"] for call in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_missing_ready_option_refuses_before_write(self):
         answer = json.loads((FIXTURES / "card-query.json").read_text())
@@ -1119,9 +1101,7 @@ class IssueReady(unittest.TestCase):
             (result.returncode, result.stdout),
             (2, "project sh4i-yurei/2: no Status Ready option\n"),
         )
-        self.assertFalse(
-            any(call["args"][:2] == ["project", "item-edit"] for call in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_ready_uses_tooling_board_for_every_project_call(self):
         result = self.run_ready()
@@ -1158,27 +1138,16 @@ class IssueReady(unittest.TestCase):
                 "set Status Ready on sh4i-yurei/claude-config#23",
             ],
         )
-        edits = [
-            call
-            for call in self.calls()
-            if call["args"][:2] == ["project", "item-edit"]
-        ]
-        self.assertEqual(len(edits), 1)
         self.assertEqual(
-            edits[0]["args"],
+            card_writes(self.calls()),
             [
-                "project",
-                "item-edit",
-                "--id",
-                "PVTI_lAHODeM_nM4Bo2B8zhE6DaM",
-                "--project-id",
-                "PVT_kwHODeM_nM4Bo2B8",
-                "--field-id",
-                "PVTSSF_lAHODeM_nM4Bo2B8zhnUO3k",
-                "--single-select-option-id",
-                "3f5349bd",
-                "--format",
-                "json",
+                (
+                    "set",
+                    "PVT_kwHODeM_nM4Bo2B8",
+                    "PVTI_lAHODeM_nM4Bo2B8zhE6DaM",
+                    "PVTSSF_lAHODeM_nM4Bo2B8zhnUO3k",
+                    "3f5349bd",
+                )
             ],
         )
 
@@ -1205,9 +1174,7 @@ class IssueReady(unittest.TestCase):
                 "ready: sh4i-yurei/claude-config#23",
             ],
         )
-        self.assertFalse(
-            any(c["args"][:2] == ["project", "item-edit"] for c in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_ready_uses_board_owner_from_mapping(self):
         path = self.workflow / "workflow.toml"
@@ -1258,9 +1225,7 @@ class IssueReady(unittest.TestCase):
                 "met: Architecture design link not required",
             ],
         )
-        self.assertFalse(
-            any(c["args"][:2] == ["project", "item-edit"] for c in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_preform_issue_names_scope_and_required_section(self):
         result = self.run_ready("22", "--check")
@@ -1331,9 +1296,7 @@ class IssueReady(unittest.TestCase):
             (result.returncode, result.stdout),
             (2, "sh4i-yurei/claude-config#23: blocked_by response is not a list\n"),
         )
-        self.assertFalse(
-            any(c["args"][:2] == ["project", "item-edit"] for c in self.calls())
-        )
+        self.assertEqual(card_writes(self.calls()), [])
 
     def test_architecture_requires_design_line(self):
         # #23 is real input; this scenario changes only its Size.

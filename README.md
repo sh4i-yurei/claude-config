@@ -25,7 +25,9 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
   repository returned by GitHub for those owners. A newly created repository receives the global
   labels without an entry in either file. `issue.py open` creates a checked issue on our boards;
   `issue.py upstream` files an approved issue outside them and opens a tracking issue. `open` places it
-  and stray open issues on that repository's board. `handoff_cost.py` counts the Codex sessions
+  and stray open issues on that repository's board. Once a board is listed in `[writing] boards`,
+  `issue.py` adds and moves its cards as the machine account, with `BOT_GH_TOKEN`, and reads and
+  creates issues with `GH_TOKEN`. `handoff_cost.py` counts the Codex sessions
   that followed one handoff, with their model calls and tokens. `handoff_send.py` delivers a
   handoff or its Response notice to a named live session. `boards.py show` reads OpenRig's open
   queue rows and prints the card each piece of work should have, with its board and status, and
@@ -253,9 +255,14 @@ Run these commands in the `dev` shell from the repository root. PyYAML is needed
 `/usr/bin/python3 -m pip install --user --break-system-packages PyYAML`.
 
 ```bash
-vault-run --env GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py open issue.toml --dry-run
-vault-run --env GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py open issue.toml
+vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py open issue.toml --dry-run
+vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py open issue.toml
 ```
+
+`BOT_GH_TOKEN` is the machine account's token. These commands, `upstream`, `debt` and `ready` need
+it once the repository's board is listed in `[writing] boards`; for any other board it is not used.
+On a listed board the command first checks that the token is set, belongs to the machine account,
+can change the board and can read the repository. If a check fails it writes nothing and exits 2.
 
 The first invocation validates the file, reads GitHub's current issue form, labels, milestone,
 related issues and board, and prints the body and planned GitHub calls. It changes nothing. Review
@@ -306,8 +313,8 @@ issues without writing either one. The second files the upstream issue, opens it
 on our board, then notes both links on the approval row.
 
 ```bash
-vault-run --env GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py upstream issue.toml --dry-run
-vault-run --env GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py upstream issue.toml
+vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py upstream issue.toml --dry-run
+vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py upstream issue.toml
 ```
 
 The TOML file accepts exactly `repo`, `title`, `body`, `approval`, `tracking`, optional
@@ -371,8 +378,8 @@ review-result `json` block in its Response. The first command shows the planned 
 writing to GitHub. The second opens it through the same checks and board steps as `open`.
 
 ```bash
-vault-run --env GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py debt review-handoff.md --dry-run
-vault-run --env GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py debt review-handoff.md
+vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py debt review-handoff.md --dry-run
+vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py debt review-handoff.md
 ```
 
 Run `debt` on the final review round. The command takes findings marked `non_blocking` whose
@@ -391,7 +398,7 @@ current form and board fields. `--check` reports the same conditions without cha
 
 ```bash
 vault-run --env GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py ready sh4i-yurei/claude-config#23 --check
-vault-run --env GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py ready sh4i-yurei/claude-config#23
+vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py ready sh4i-yurei/claude-config#23
 ```
 
 The command requires one `type:` label, a defined `scope:` label where the repository has scope

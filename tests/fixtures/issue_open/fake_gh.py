@@ -47,6 +47,11 @@ if args[:1] == ["api"]:
                     "url=",
                     "number=",
                     "cursor=",
+                    "board=",
+                    "content=",
+                    "item=",
+                    "field=",
+                    "option=",
                 )
             )
             and args[index - 1] not in ("-f", "-F")
@@ -57,6 +62,16 @@ if args[:1] == ["api"]:
         query = next(
             (arg.removeprefix("query=") for arg in args if arg.startswith("query=")), ""
         )
+        if query.startswith("mutation("):
+            if "addProjectV2ItemById(" in query:
+                answer = {"addProjectV2ItemById": {"item": {"id": "PVTI_NEW"}}}
+            elif "updateProjectV2ItemFieldValue(" in query:
+                answer = {"updateProjectV2ItemFieldValue": {"clientMutationId": None}}
+            else:
+                print("gh: unexpected mutation", file=sys.stderr)
+                sys.exit(1)
+            print(json.dumps({"data": answer}))
+            sys.exit(0)
         if not query.startswith("query(") or "repositoryOwner(" not in query:
             print("gh: invalid GraphQL query", file=sys.stderr)
             sys.exit(1)
@@ -272,6 +287,7 @@ if args[:1] == ["api"]:
         result = {
             "id": 123456789,
             "number": 99,
+            "node_id": "I_99",
             "html_url": f"https://github.com/{repo}/issues/99",
         }
     elif method == "POST" and (
@@ -281,12 +297,6 @@ if args[:1] == ["api"]:
     else:
         print("unexpected API " + repr(args), file=sys.stderr)
         sys.exit(1)
-elif args[:2] == ["project", "item-add"]:
-    result = {"id": "PVTI_NEW"}
-elif args[:2] == ["project", "item-edit"]:
-    if "--format" not in args:
-        sys.exit(0)
-    result = {}
 else:
     print("unexpected command " + repr(args), file=sys.stderr)
     sys.exit(1)

@@ -19,6 +19,7 @@ from config import (
     load,
     load_board_config,
     load_boards,
+    load_card_login,
     load_bot,
     load_upstream,
 )
@@ -29,12 +30,13 @@ class IssueError(Exception):
     """The input or a GitHub response cannot be used."""
 
 
-def gh(args, payload=None, graphql_errors=False):
+def gh(args, payload=None, graphql_errors=False, env=None):
     result = subprocess.run(
         ["gh", *args],
         input=json.dumps(payload) if payload is not None else "",
         text=True,
         capture_output=True,
+        env=env,
     )
     if result.returncode:
         if graphql_errors:
@@ -65,7 +67,7 @@ def api(endpoint, payload=None):
 
 PRIORITIES = ("P1", "P2", "P3")
 CARD_QUERY = """query($url: URI!, $owner: String!, $number: Int!) { resource(url: $url) { ... on Issue { projectItems(first: 20) { nodes { id project { id number owner { ... on User { login } ... on Organization { login } } } priority: fieldValueByName(name: "Priority") { ... on ProjectV2ItemFieldSingleSelectValue { name } } size: fieldValueByName(name: "Size") { ... on ProjectV2ItemFieldSingleSelectValue { name } } estimate: fieldValueByName(name: "Estimate") { ... on ProjectV2ItemFieldNumberValue { number } } status: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } } }"""
-REPOSITORY_QUERY = """query($owner: String!, $name: String!, $boardOwner: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { number url projectItems(first: 20) { nodes { project { number owner { ... on User { login } ... on Organization { login } } } } } } } } repositoryOwner(login: $boardOwner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } } }"""
+REPOSITORY_QUERY = """query($owner: String!, $name: String!, $boardOwner: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { id number url projectItems(first: 20) { nodes { project { number owner { ... on User { login } ... on Organization { login } } } } } } } } repositoryOwner(login: $boardOwner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } } }"""
 # Separate from the queries above: GitHub answers a missing field with an error, and only an
 # issue file that names a priority needs its board to have this one.
 PRIORITY_QUERY = """query($owner: String!, $number: Int!) { repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: "Priority") { ... on ProjectV2SingleSelectField { id options { id name } } } } } } }"""
@@ -73,12 +75,85 @@ LINKED_BRANCHES_QUERY = "query($owner: String!, $name: String!, $number: Int!, $
 CLOSING_PULLS_QUERY = "query($owner: String!, $name: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $name) { issue(number: $number) { closedByPullRequestsReferences(first: 100, after: $cursor, includeClosedPrs: false) { pageInfo { hasNextPage endCursor } nodes { number state headRefName repository { nameWithOwner } } } } } }"
 
 
-def graphql(query, **variables):
+def graphql(query, env=None, **variables):
     args = ["api", "graphql", "-f", f"query={query}"]
     for name, value in variables.items():
         if value is not None:
             args.extend(["-F" if type(value) is int else "-f", f"{name}={value}"])
-    return gh(args, graphql_errors=True)
+    return gh(args, graphql_errors=True, env=env)
+
+
+# Cards are written through GraphQL: `gh project` asks for the board owner's type, which the
+# machine account's token may not read.
+ADD_CARD = "mutation($board: ID!, $content: ID!) { addProjectV2ItemById(input: {projectId: $board, contentId: $content}) { item { id } } }"
+SET_CARD = "mutation($board: ID!, $item: ID!, $field: ID!, $option: String!) { updateProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $field, value: {singleSelectOptionId: $option}}) { clientMutationId } }"
+WRITER_QUERY = "query($owner: String!, $name: String!, $board: ID!) { viewer { login } node(id: $board) { ... on ProjectV2 { viewerCanUpdate } } repository(owner: $owner, name: $name) { id } }"
+
+
+def add_card(board_id, content_id, env=None):
+    """Put an issue on a board and return its card's id; a card already there is returned."""
+    response = graphql(ADD_CARD, env=env, board=board_id, content=content_id)
+    try:
+        return response["data"]["addProjectV2ItemById"]["item"]["id"]
+    except (KeyError, TypeError) as error:
+        raise IssueError("GitHub's answer has no card id") from error
+
+
+class CardWriter:
+    """Writes one repository's cards, as the account the board's switch names."""
+
+    def __init__(self, repo):
+        self.repo = repo
+        try:
+            self.login = load_card_login(repo)
+        except ConfigError as error:
+            raise IssueError(str(error)) from error
+        self.account = self.login or "the account of GH_TOKEN"
+
+    def environment(self):
+        """Return what `gh` runs in to write a card; None keeps this program's own."""
+        if self.login is None:
+            return None
+        token = os.environ.get("BOT_GH_TOKEN")
+        if not token:
+            raise IssueError(
+                f"cards of {self.repo} are written as {self.login}, and BOT_GH_TOKEN is not set"
+            )
+        return {**os.environ, "GH_TOKEN": token}
+
+    def check(self, board_id):
+        """Refuse, before anything is written, a machine account that can't write the card."""
+        if self.login is None:
+            return
+        env = self.environment()
+        owner, name = self.repo.split("/", 1)
+        try:
+            response = graphql(
+                WRITER_QUERY, env=env, owner=owner, name=name, board=board_id
+            )
+            login = response["data"]["viewer"]["login"]
+            changes = (response["data"]["node"] or {}).get("viewerCanUpdate")
+        except (IssueError, KeyError, TypeError) as error:
+            raise IssueError(
+                f"{self.login} can't write cards of {self.repo}: {error}"
+            ) from error
+        if login != self.login:
+            raise IssueError(f"BOT_GH_TOKEN belongs to {login}, not to {self.login}")
+        if not changes:
+            raise IssueError(f"{self.login} can't change the board of {self.repo}")
+
+    def add(self, board_id, content_id):
+        return add_card(board_id, content_id, env=self.environment())
+
+    def select(self, board_id, field_id, option_id, item_id):
+        graphql(
+            SET_CARD,
+            env=self.environment(),
+            board=board_id,
+            item=item_id,
+            field=field_id,
+            option=option_id,
+        )
 
 
 def read_input(path):
@@ -345,6 +420,8 @@ def repository_read(repo, board):
             if not isinstance(nodes, list):
                 raise IssueError("board cards are missing")
             if not any(on_board(card, board) for card in nodes):
+                if not issue.get("id"):
+                    raise IssueError("a repository issue has no id")
                 strays.append(issue)
         page = issues.get("pageInfo")
         if not isinstance(page, dict):
@@ -356,51 +433,16 @@ def repository_read(repo, board):
             raise IssueError("repository issue cursor is missing")
 
 
-def board_add(board, url):
-    return gh(
-        [
-            "project",
-            "item-add",
-            str(board["number"]),
-            "--owner",
-            board["owner"],
-            "--url",
-            url,
-            "--format",
-            "json",
-        ]
-    )
-
-
 def board_card(board, url):
     _, card = card_read(board, url)
     return card["id"] if card else None
-
-
-def board_select(project_id, field_id, option_id, item_id):
-    gh(
-        [
-            "project",
-            "item-edit",
-            "--id",
-            item_id,
-            "--project-id",
-            project_id,
-            "--field-id",
-            field_id,
-            "--single-select-option-id",
-            option_id,
-            "--format",
-            "json",
-        ]
-    )
 
 
 def open_issue(path, dry_run):
     return open_data(read_input(path), dry_run)
 
 
-def open_data(data, dry_run, return_link=False):
+def open_data(data, dry_run, return_link=False, check_writer=True):
     repo = data.get("repo")
     try:
         _, exceptions, global_labels, labels = load()
@@ -489,10 +531,11 @@ def open_data(data, dry_run, return_link=False):
     project_id, field_id, backlog_id, strays = repository_read(repo, board)
     priority = data.get("priority")
     if priority:
-        response = graphql(
-            PRIORITY_QUERY, owner=board["owner"], number=board["number"]
-        )
+        response = graphql(PRIORITY_QUERY, owner=board["owner"], number=board["number"])
         priority_ids = board_data(response, board, priority, "Priority")
+    writer = CardWriter(repo)
+    if check_writer:
+        writer.check(project_id)
     body = render_body(form, data["body"])
     issue_labels = list(
         dict.fromkeys(
@@ -518,23 +561,20 @@ def open_data(data, dry_run, return_link=False):
             print(
                 f"Would call: POST repos/{repo}/issues/NEW_ISSUE_NUMBER/dependencies/blocked_by with issue_id {issue['id']}"
             )
-        print(
-            f"Would call: project item-add {board['number']} --owner {board['owner']} --url NEW_ISSUE_URL"
-        )
+        where = f"to board {board['owner']}/{board['number']} as {writer.account}"
+        print(f"Would add NEW_ISSUE_URL {where}")
         empty = "Size, Estimate and Iteration"
         if not priority:
             empty = f"Priority, {empty}"
         print(
-            f"Would call: project item-edit Status Backlog on new issue; leave {empty} empty"
+            f"Would set Status Backlog on new issue as {writer.account}; leave {empty} empty"
         )
         if priority:
-            print(f"Would call: project item-edit Priority {priority} on new issue")
+            print(f"Would set Priority {priority} on new issue as {writer.account}")
         for item in strays:
+            print(f"Would add {item['url']} {where}")
             print(
-                f"Would call: project item-add {board['number']} --owner {board['owner']} --url {item['url']}"
-            )
-            print(
-                f"Would call: project item-edit Status Backlog on stray #{item['number']}"
+                f"Would set Status Backlog on stray #{item['number']} as {writer.account}"
             )
         return 0
     created = api(endpoint, payload=create)
@@ -569,10 +609,12 @@ def open_data(data, dry_run, return_link=False):
         )
     item_ids = {}
 
-    def plan_board(description, item_url):
+    def plan_board(description, item_url, content_id):
         def add():
+            if not content_id:
+                raise IssueError("GitHub's answer has no issue id")
             try:
-                item_ids[item_url] = board_add(board, item_url)["id"]
+                item_ids[item_url] = writer.add(project_id, content_id)
             except IssueError as add_error:
                 try:
                     item_id = board_card(board, item_url)
@@ -590,22 +632,22 @@ def open_data(data, dry_run, return_link=False):
         planned.append(
             [
                 f"set {description} Status Backlog",
-                lambda: board_select(
+                lambda: writer.select(
                     project_id, field_id, backlog_id, item_ids[item_url]
                 ),
             ]
         )
 
-    plan_board("new issue", url)
+    plan_board("new issue", url, created.get("node_id"))
     if priority:
         planned.append(
             [
                 f"set new issue Priority {priority}",
-                lambda: board_select(*priority_ids, item_ids[url]),
+                lambda: writer.select(*priority_ids, item_ids[url]),
             ]
         )
     for item in strays:
-        plan_board(f"stray #{item['number']}", item["url"])
+        plan_board(f"stray #{item['number']}", item["url"], item["id"])
     for index, step in enumerate(planned):
         try:
             step[1]()
@@ -1168,7 +1210,9 @@ def ready_issue(reference, check, stacked_on=(), proposed_with=()):
         print("\n".join(output))
         return 1
     if not check:
-        board_select(project_id, status_id, ready_id, item["id"])
+        writer = CardWriter(repo)
+        writer.check(project_id)
+        writer.select(project_id, status_id, ready_id, item["id"])
         output.append(f"set Status Ready on {reference}")
     else:
         output.append(f"ready: {reference}")
@@ -1804,7 +1848,11 @@ def upstream_data(data, dry_run):
         f"Filed upstream as {upstream_url} with approval {approval}."
     )
     try:
-        tracking_url = open_data(tracking_data, False, return_link=True)
+        # The card account was checked before the public issue was filed. A passing
+        # GitHub error at a second check would leave that issue without its tracker.
+        tracking_url = open_data(
+            tracking_data, False, return_link=True, check_writer=False
+        )
     except IssueError as error:
         print(f"tracking issue failed: {error}")
         return 1
