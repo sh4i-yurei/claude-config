@@ -316,6 +316,35 @@ def validate(data, form=None, scopes=None, global_labels=None):
     return problems
 
 
+VAULT_FOLDER = re.compile(
+    r"(?<![A-Za-z0-9_])(?:\d\d(?:\.\d+)?_[A-Z][A-Za-z_]*|_Templates|Second_Brain)(?![A-Za-z0-9_])"
+)
+NOTE_LINK = re.compile(r"\[\[(?!\s)[^\[\]\n]+\]\]")
+FENCED = re.compile(
+    r"(?ms)^(?: {0,3}> ?)* {0,3}(`{3,}|~{3,}).*?(?:^(?: {0,3}> ?)* {0,3}\1[`~]*[ \t]*$|\Z)"
+)
+INLINE = re.compile(r"(?s)(?<!`)(`+)(?!`)(?:(?!\n[ \t>]*\n).)+?(?<!`)\1(?!`)")
+
+
+def vault_names(texts):
+    found = []
+    for text in texts:
+        prose = INLINE.sub(" ", FENCED.sub(" ", text))
+        found += VAULT_FOLDER.findall(text) + NOTE_LINK.findall(prose)
+    return list(dict.fromkeys(found))
+
+
+def issue_texts(data):
+    body = data.get("body")
+    values = [data.get("title"), *(body.values() if isinstance(body, dict) else ())]
+    for value in values:
+        yield from (
+            part
+            for part in (value if isinstance(value, list) else [value])
+            if isinstance(part, str)
+        )
+
+
 def render_body(form, values):
     sections = []
     for field in form["body"]:
@@ -488,6 +517,12 @@ def open_data(data, dry_run, return_link=False, check_writer=True):
         validate(data, form, labels.get(repo, {}) if mapped else None, global_labels)
         + problems
     )
+    names = vault_names(issue_texts(data))
+    if mapped and names and api(f"repos/{repo}").get("private") is not True:
+        problems.append(
+            f"{repo} is public, so its issue can't name the vault: {', '.join(names)}. "
+            "Describe a folder or note in words, and put [[...]] that is code in a fenced code block."
+        )
     milestone_number = None
     if mapped and (
         "milestone" in data
@@ -914,10 +949,7 @@ def debt_rounds(name, reviews, final_round, pr_repo, dry_run):
             changes.append(f"- {prefix}{location}: {summary}")
         else:
             changes.append(f"- {prefix}{summary}")
-    sources = [
-        round_name if pr_repo else f"05_Agents/handoffs/{round_name}"
-        for _, round_name, _ in reviews
-    ]
+    sources = [round_name for _, round_name, _ in reviews]
     if final_round == 1:
         context = f"Non-blocking findings from {item}'s round 1 review of #{number}, in {sources[0]}."
     else:
@@ -1669,6 +1701,24 @@ def check_upstream(arguments):
         return 2
 
 
+def tracking_issue(data, board_repo, upstream_url):
+    quoted = f"{data.get('title')}\n{data.get('body')}".splitlines()
+    tracking = {
+        "repo": board_repo,
+        "kind": "chore",
+        "title": f"Upstream: {data.get('title')}",
+        "labels": ["upstream"],
+        "body": {
+            "context": f"Filed upstream as {upstream_url} with approval {data.get('approval')}.",
+            "changes": "\n".join("> " + line for line in quoted),
+            "done": f"{data.get('repo')} resolves or declines the request, and this issue closes with the outcome.",
+        },
+    }
+    if "tracking_scope" in data:
+        tracking["scope"] = data["tracking_scope"]
+    return tracking
+
+
 def upstream_data(data, dry_run):
     try:
         owners, exceptions, _, _ = load()
@@ -1786,18 +1836,9 @@ def upstream_data(data, dry_run):
         if board_repo is None:
             problems.append(f"tracking {tracking} has no board mapping")
         else:
-            check_data = {
-                "repo": board_repo,
-                "kind": "chore",
-                "title": "Upstream: "
-                + (data.get("title") if isinstance(data.get("title"), str) else ""),
-                "body": {"context": "pending", "changes": "pending", "done": "pending"},
-                "labels": ["upstream"],
-            }
-            if "tracking_scope" in data:
-                check_data["scope"] = data["tracking_scope"]
+            planned = tracking_issue(data, board_repo, "<upstream link>")
             with redirect_stdout(io.StringIO()) as captured:
-                status = open_data(check_data, True)
+                status = open_data(planned, True)
             if status:
                 problems.extend(captured.getvalue().splitlines())
     for field in ("title", "body"):
@@ -1805,34 +1846,17 @@ def upstream_data(data, dry_run):
     if problems:
         print("\n".join(problems))
         return 2
-    upstream_url = "<upstream link>"
-    tracking_data = {
-        "repo": board_repo,
-        "kind": "chore",
-        "title": "Upstream: " + data["title"],
-        "labels": ["upstream"],
-        "body": {
-            "context": f"Filed upstream as {upstream_url} with approval {approval}.",
-            "changes": "\n".join(
-                "> " + line
-                for line in (data["title"] + "\n" + data["body"]).splitlines()
-            ),
-            "done": f"{repo} resolves or declines the request, and this issue closes with the outcome.",
-        },
-    }
-    if "tracking_scope" in data:
-        tracking_data["scope"] = data["tracking_scope"]
     if dry_run:
         print(
             f"Would call: POST repos/{repo}/issues {json.dumps({'title': data['title'], 'body': data['body'], 'labels': labels}, ensure_ascii=False)}"
         )
         with redirect_stdout(io.StringIO()) as captured:
-            status = open_data(tracking_data, True)
+            status = open_data(planned, True)
         print(captured.getvalue(), end="")
         if status:
             return status
         print(
-            f"Would call: rig queue update {approval} --note Filed upstream: {upstream_url}; tracking: <tracking link>"
+            f"Would call: rig queue update {approval} --note Filed upstream: <upstream link>; tracking: <tracking link>"
         )
         return 0
     try:
@@ -1848,14 +1872,14 @@ def upstream_data(data, dry_run):
         print(f"upstream issue creation failed: {error}")
         return 1
     print(f"filed upstream: {upstream_url}")
-    tracking_data["body"]["context"] = (
-        f"Filed upstream as {upstream_url} with approval {approval}."
-    )
     try:
         # The card account was checked before the public issue was filed. A passing
         # GitHub error at a second check would leave that issue without its tracker.
         tracking_url = open_data(
-            tracking_data, False, return_link=True, check_writer=False
+            tracking_issue(data, board_repo, upstream_url),
+            False,
+            return_link=True,
+            check_writer=False,
         )
     except IssueError as error:
         print(f"tracking issue failed: {error}")
