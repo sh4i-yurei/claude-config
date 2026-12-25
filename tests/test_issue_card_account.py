@@ -21,6 +21,7 @@ import config as workflow_config
 
 import tools.workflow.issue as issue_tool
 from tests.fixtures.card_account import BOT, CardGitHub, card_writes
+from tools.workflow import config as packaged_config
 
 REPO = "sh4i-yurei/claude-config"
 BOARD = "PVT_kwHODeM_nM4Bo2B8"
@@ -401,6 +402,86 @@ def test_a_failed_priority_names_the_issue_and_what_is_left(tool):
     left = "set new issue Priority P2; added stray #18 to board; "
     assert f"\nnot completed: {left}" in result.text
     assert result.text.endswith("\nfailed: Something went wrong\n")
+
+
+def test_a_card_answer_without_an_id_is_reported(tool):
+    tool.switch_on("Tooling")
+    tool.github.names_the_card = False
+    result = tool.open()
+    assert result.code == 2
+    assert result.text.startswith(f"https://github.com/{REPO}/issues/99\n")
+    assert "\nnot completed: added new issue to board; " in result.text
+    assert result.text.endswith("\nfailed: GitHub's answer has no card id\n")
+
+
+def test_a_stray_already_on_the_board_is_looked_up_by_its_link(tool):
+    tool.switch_on("Tooling")
+    tool.github.refuse["I_18"] = "Content already exists in this project"
+    tool.state["lookup_board"] = 2
+    result = tool.open()
+    assert result.code == 0, result.text
+    assert "found stray #18 already on board\n" in result.text
+    looked_up = [
+        arg for _, args in tool.github.others for arg in args if arg.startswith("url=")
+    ]
+    assert looked_up == [f"url=https://github.com/{REPO}/issues/18"]
+
+
+@pytest.mark.parametrize(
+    ("posted", "said"),
+    [
+        ((1, ""), "gh exit 1"),
+        ((1, "it said why\n"), "it said why"),
+        (
+            (0, "not JSON"),
+            f"gh returned invalid JSON for api repos/{REPO}/issues --method POST --input -",
+        ),
+    ],
+    ids=["nothing said", "said on stdout", "not JSON"],
+)
+def test_an_unusable_answer_from_gh_is_reported(tool, posted, said):
+    tool.github.posted = posted
+    result = tool.open()
+    assert (result.code, result.text) == (2, said + "\n")
+    assert tool.github.writes == []
+
+
+def test_only_a_call_with_a_body_sends_gh_any_input(tool):
+    tool.switch_on("Tooling")
+    result = tool.open()
+    assert result.code == 0, result.text
+    sent = {("--input" in args, bool(body)) for args, body in tool.github.inputs}
+    assert sent == {(True, True), (False, False)}
+
+
+def test_the_errors_of_a_refused_check_are_printed_on_one_line(tool):
+    tool.switch_on("Tooling")
+    tool.github.can_see_board = False
+    tool.github.can_read = False
+    result = tool.open()
+    assert (result.code, result.text) == (
+        2,
+        (
+            f"{BOT} can't write cards of {REPO}: "
+            f"Could not resolve to a node with the global id of '{BOARD}'. "
+            f"Could not resolve to a Repository with the name '{REPO}'.\n"
+        ),
+    )
+    assert tool.created() == []
+    assert tool.github.writes == []
+
+
+@pytest.mark.parametrize(
+    ("boards", "login"),
+    [('["Tooling"]', BOT), ('["Workflow engine"]', None)],
+    ids=["on", "off"],
+)
+def test_the_switch_names_the_login_that_writes_a_repository(
+    tool, monkeypatch, boards, login
+):
+    tool.writing(f"[writing]\nboards = {boards}\n")
+    monkeypatch.setattr(packaged_config, "DIRECTORY", tool.workflow)
+    assert packaged_config.load_card_login(REPO) == login
 
 
 # 10: a dry run says what would be written, and by whom.

@@ -4,7 +4,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
-from issue import IssueError, add_card, graphql
+from issue import IssueError, add_card, graphql, single_line
 
 STATUSES = ("Backlog", "Ready", "In progress", "Blocked", "Waiting on me", "Done")
 IDENTITY = re.compile(r"(?:Work: .+ / .+|Row: \S+)")
@@ -77,10 +77,6 @@ class Change:
     draft_id: str = ""
     issue_id: str = ""
     batches: list = field(default_factory=list)
-
-
-def single_line(text):
-    return " ".join(text.split())
 
 
 def shorten(text, limit):

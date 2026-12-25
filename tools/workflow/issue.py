@@ -30,6 +30,10 @@ class IssueError(Exception):
     """The input or a GitHub response cannot be used."""
 
 
+def single_line(text):
+    return " ".join(text.split())
+
+
 def gh(args, payload=None, graphql_errors=False, env=None):
     result = subprocess.run(
         ["gh", *args],
@@ -135,7 +139,7 @@ class CardWriter:
             changes = (response["data"]["node"] or {}).get("viewerCanUpdate")
         except (IssueError, KeyError, TypeError) as error:
             raise IssueError(
-                f"{self.login} can't write cards of {self.repo}: {error}"
+                f"{self.login} can't write cards of {self.repo}: {single_line(str(error))}"
             ) from error
         if login != self.login:
             raise IssueError(f"BOT_GH_TOKEN belongs to {login}, not to {self.login}")

@@ -89,6 +89,10 @@ class CardGitHub:
         self.can_read = True
         self.checks = None
         self.created = {"node_id": "I_new"}
+        self.can_see_board = True
+        self.names_the_card = True
+        self.posted = None
+        self.inputs = []
 
     def run(self, args, **options):
         if args[0] != "gh":
@@ -96,6 +100,7 @@ class CardGitHub:
         environment = options.get("env") or os.environ
         token = environment.get("GH_TOKEN")
         assert not any(name in " ".join(args) for name in TOKENS)
+        self.inputs.append((args[1:], options.get("input")))
         self.account = TOKENS.get(token, "nobody")
         if args[1:3] == ["api", "graphql"]:
             values = {}
@@ -107,6 +112,10 @@ class CardGitHub:
             if self.account != "owner" or query.lstrip().startswith("mutation"):
                 return self.answer(args, query, values)
         self.others.append((self.account, args[1:]))
+        if self.posted is not None and "--method" in args:
+            # What `gh` answers to a POST: its exit code and what it printed.
+            code, printed = self.posted
+            return subprocess.CompletedProcess(args, code, printed, "")
         result = self.start(args, **options)
         if "--method" in args and args[2].endswith("/issues") and not result.returncode:
             # The id is this stand-in's to give, so a test can leave it out.
@@ -146,6 +155,10 @@ class CardGitHub:
         }
 
     def node(self, info, id):
+        if not self.can_see_board:
+            raise GraphQLError(
+                f"Could not resolve to a node with the global id of '{id}'."
+            )
         return self.board(id)
 
     def repositoryOwner(self, info, login):
@@ -169,8 +182,11 @@ class CardGitHub:
     def addProjectV2ItemById(self, info, input):
         content = input["contentId"]
         self.writes.append((self.account, "add", input["projectId"], content))
-        if "add" in self.refuse:
-            raise GraphQLError(self.refuse["add"])
+        for refused in ("add", content):
+            if refused in self.refuse:
+                raise GraphQLError(self.refuse[refused])
+        if not self.names_the_card:
+            return {"item": None}
         return {"item": {"id": f"card of {content}"}}
 
     def updateProjectV2ItemFieldValue(self, info, input):
