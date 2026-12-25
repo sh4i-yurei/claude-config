@@ -540,6 +540,53 @@ class IssueUpstream(TestCase):
         self.assertIn("HTTP 503: form unavailable", output)
         self.assert_no_writes()
 
+    def test_vault_name_is_refused_before_anything_is_filed(self):
+        for changes, names in (
+            ({"body": "First line.\n\nSee 40_Reference."}, "40_Reference"),
+            ({"title": "Move 40_Reference"}, "40_Reference"),
+            ({"body": "Set:\n\n    [[mcp_servers]]\n"}, "[[mcp_servers]]"),
+        ):
+            for options in ([], ["--dry-run"]):
+                with self.subTest(changes=changes, options=options):
+                    self.assertEqual(
+                        self.run_upstream(options=options, **changes),
+                        (
+                            2,
+                            f"{TRACKING} is public, so its issue can't name the vault: {names}. "
+                            "Describe a folder or note in words, and put [[...]] that is code in a fenced code block.\n",
+                        ),
+                    )
+                    self.assert_no_writes()
+
+    def test_vault_name_is_filed_when_the_tracking_repository_is_private(self):
+        self.gh_state["repository"] = {"private": True}
+        self.save()
+        code, output = self.run_upstream(body="See 40_Reference.", options=[])
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"tracking: https://github.com/{TRACKING}/issues/99\n", output)
+
+    def test_toml_table_in_a_code_block_is_filed(self):
+        for fence in ("```", "~~~"):
+            with self.subTest(fence=fence):
+                code, output = self.run_upstream(
+                    body=f"Set:\n\n{fence}toml\na = 1\n\n[[mcp_servers]]\n{fence}\n",
+                    options=[],
+                )
+                self.assertEqual(code, 0, output)
+                self.assertIn(
+                    f"tracking: https://github.com/{TRACKING}/issues/99\n", output
+                )
+
+    def test_failed_visibility_read_files_nothing(self):
+        self.gh_state["failure"] = {
+            "prefix": ["api", f"repos/{TRACKING}"],
+            "message": "HTTP 503: visibility unavailable",
+        }
+        self.save()
+        code, output = self.run_upstream(body="See 40_Reference.", options=[])
+        self.assertEqual((code, output), (2, "HTTP 503: visibility unavailable\n"))
+        self.assert_no_writes()
+
     def test_partial_failure_prints_links_and_stops(self):
         self.gh_state["failure"] = {
             "prefix": ["api", "graphql", "-f", f"query={issue_tool.ADD_CARD}"],

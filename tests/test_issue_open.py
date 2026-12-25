@@ -1217,6 +1217,127 @@ class IssueOpen(unittest.TestCase):
         self.assertIn("not completed: set new issue Status Backlog", result.stdout)
         self.assertIn("status unavailable", result.stdout)
 
+    def vault_file(self, what, title="A feature"):
+        return (
+            f'repo = "{REPO}"\nkind = "feature"\ntitle = {json.dumps(title)}\n'
+            f'scope = "scope:ci"\n\n[body]\ndone = "It works"\nchanges = {json.dumps(what)}\n'
+        )
+
+    def visibility_reads(self):
+        return [c for c in self.calls() if c["args"] == ["api", f"repos/{REPO}"]]
+
+    def refusal(self, names):
+        return (
+            f"{REPO} is public, so its issue can't name the vault: {names}. "
+            "Describe a folder or note in words, and put [[...]] that is code in a fenced code block.\n"
+        )
+
+    def test_public_issue_naming_the_vault_is_refused(self):
+        for text, names in (
+            ("See 05_Agents/handoffs/x.md", "05_Agents"),
+            ("Run `ls 10_Projects/16_Tooling`", "10_Projects, 16_Tooling"),
+            ("In ~/Documents/Second_Brain/INDEX.md", "Second_Brain"),
+            ("Copy _Templates/project.md", "_Templates"),
+            ("In 64_Security/64.1_Credentials", "64_Security, 64.1_Credentials"),
+            ("```\ncat 20_Buildlogs/x\n```", "20_Buildlogs"),
+            ("60_Operational_Manual, 60_Operational_Manual", "60_Operational_Manual"),
+            ("Read [[Workflow upkeep]] first", "[[Workflow upkeep]]"),
+            ("Read [[Backups#Decisions|there]]", "[[Backups#Decisions|there]]"),
+            ("[[A note]] in 40_Reference", "40_Reference, [[A note]]"),
+            ("`a` and [[A note]] and `b`", "[[A note]]"),
+            ("```\na\n```\n[[A note]]\n```\nb\n```", "[[A note]]"),
+            ("a stray ` here\n\n[[A note]]\n\nand ` here", "[[A note]]"),
+            ("> ~~~\n> a\n> ~~~\n\n[[A note]]", "[[A note]]"),
+            ("> a stray ` here\n>\n> [[A note]]\n>\n> and ` here", "[[A note]]"),
+            ("a stray ` here\n```\na\n```\n[[A note]] and ` here", "[[A note]]"),
+        ):
+            for options in ((), ("--dry-run",)):
+                with self.subTest(text=text, options=options):
+                    result = self.run_open(self.vault_file(text), *options)
+                    self.assertEqual(
+                        (result.returncode, result.stdout), (2, self.refusal(names))
+                    )
+                    self.assert_no_writes()
+
+    def test_vault_name_in_the_title_is_refused_with_other_problems(self):
+        result = self.run_open(
+            self.vault_file("x", title="Move 50_Personal").replace(
+                "[body]", "unknown = 1\n[body]"
+            )
+        )
+        self.assertEqual(
+            (result.returncode, result.stdout),
+            (2, "unknown file key unknown\n" + self.refusal("50_Personal")),
+        )
+
+    def test_vault_name_in_a_list_entry_is_refused(self):
+        result = self.run_open(self.vault_file(["first", "in 00_Inbox", "last"]))
+        self.assertEqual(
+            (result.returncode, result.stdout), (2, self.refusal("00_Inbox"))
+        )
+
+    def test_open_refuses_a_body_that_is_not_a_table(self):
+        text = f'repo = "{REPO}"\nkind = "feature"\ntitle = "A feature"\nscope = "scope:ci"\nbody = "text"\n'
+        for options in ((), ("--dry-run",)):
+            with self.subTest(options=options):
+                result = self.run_open(text, *options)
+                self.assertEqual(
+                    (result.returncode, result.stdout),
+                    (
+                        2,
+                        "body must be a table\nrequired body field done is missing or empty\n",
+                    ),
+                )
+                self.assert_no_writes()
+
+    def test_private_repository_accepts_the_vault(self):
+        self.state["repository"] = {"private": True, "visibility": "private"}
+        self.save()
+        result = self.run_open(self.vault_file("05_Agents, [[A note]]"), "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(len(self.visibility_reads()), 1)
+
+    def test_unknown_visibility_counts_as_public(self):
+        self.state["repository"] = {"name": "claude-config"}
+        self.save()
+        result = self.run_open(self.vault_file("05_Agents"))
+        self.assertEqual(
+            (result.returncode, result.stdout), (2, self.refusal("05_Agents"))
+        )
+
+    def test_failed_visibility_read_files_nothing(self):
+        self.state["failure"] = {
+            "prefix": ["api", f"repos/{REPO}"],
+            "message": "HTTP 503: visibility unavailable",
+        }
+        self.save()
+        for options in ((), ("--dry-run",)):
+            with self.subTest(options=options):
+                result = self.run_open(self.vault_file("05_Agents"), *options)
+                self.assertEqual(
+                    (result.returncode, result.stdout),
+                    (2, "HTTP 503: visibility unavailable\n"),
+                )
+                self.assert_no_writes()
+
+    def test_ordinary_text_is_accepted_without_reading_visibility(self):
+        for text in (
+            "`[[permissions.mark.rules]]` in the table",
+            "```toml\n[[permissions]]\n```",
+            "~~~\n[[permissions]]\n~~~",
+            "> ~~~\n> a = 1\n>\n> [[permissions]]\n> ~~~",
+            "`a\n[[permissions]]`",
+            "if [[ -f x ]]; then",
+            "2026_Report, 123_Name, x05_Agents, 05_agents, 05-Agents",
+            "my_Templates and Second_Brains",
+            "a[[1]",
+            "Write [[`name`]] here",
+        ):
+            with self.subTest(text=text):
+                result = self.run_open(self.vault_file(text), "--dry-run")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.visibility_reads(), [])
+
     def priority_reads(self):
         return [
             call

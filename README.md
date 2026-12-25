@@ -298,6 +298,12 @@ issue templates is refused until those templates are replaced by forms. Exit 2 m
 was refused or a GitHub step failed. If a step fails after issue creation, the output includes the
 new issue URL and lists completed and unfinished steps.
 
+In a public repository, the command also refuses an issue whose title or body names the vault. That
+covers a vault folder name such as `40_Reference`, `_Templates` or `Second_Brain`, even inside code,
+and an Obsidian `[[note]]` link outside code. The refusal lists what it found and writes nothing.
+Describe the folder or note in words, and put `[[...]]` that is code in a fenced code block. This
+also applies to the issues `debt` opens and to the tracking issue `upstream` opens.
+
 The input is TOML. `repo`, `kind` and `title` are required. `kind` is the name of a `.yml` or
 `.yaml` issue form without its extension. `body` is a TOML table keyed by that form's field ids;
 required fields must have values. The optional `scope` is a `scope:` label from `labels.toml`,

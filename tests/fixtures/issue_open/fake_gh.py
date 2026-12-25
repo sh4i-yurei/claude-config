@@ -272,6 +272,8 @@ if args[:1] == ["api"]:
             result = fixture("milestones")
         elif endpoint.endswith("/labels"):
             result = fixture("labels")
+        elif endpoint.startswith("repos/") and endpoint.count("/") == 2:
+            result = state.get("repository", fixture("repository"))
         elif endpoint.endswith("/issues/20"):
             result = fixture("issue-20")
         elif endpoint.endswith("/issues/22"):

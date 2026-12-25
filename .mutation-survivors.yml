@@ -153,38 +153,16 @@
     Neither contains an earlier round's review file name or URL, so the refusal and writes agree.
 - mutant: tools.workflow.issue.x_open_data__mutmut_12
   reason: mapped starts false and is read only for truth, so None gives the same validation and output.
-- mutant: tools.workflow.issue.x_open_data__mutmut_112
+- mutant: tools.workflow.issue.x_open_data__mutmut_129
   reason: parent starts false and is read only for truth, so an empty string gives the same links and output.
 - mutant: tools.workflow.issue.x_upstream_data__mutmut_69
   reason: valid_repo is read only for truth, so None gives the same checks and output as false.
-- mutant: tools.workflow.issue.x_open_data__mutmut_245
+- mutant: tools.workflow.issue.x_open_data__mutmut_262
   reason: json.dumps treats ensure_ascii=None and ensure_ascii=False identically because both are false.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_336
+- mutant: tools.workflow.issue.x_upstream_data__mutmut_251
   reason: json.dumps treats ensure_ascii=None and ensure_ascii=False identically because both are false.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_395
+- mutant: tools.workflow.issue.x_upstream_data__mutmut_305
   reason: open_data reads dry_run only for truth, so None and false both perform the same tracking write.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_226
-  reason: The pre-check title remains nonempty and is neither printed nor sent; the final tracking title is built separately.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_227
-  reason: The pre-check title remains nonempty and is neither printed nor sent; the final tracking title is built separately.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_228
-  reason: The pre-check title remains nonempty and is neither printed nor sent; the final tracking title is built separately.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_229
-  reason: The pre-check title remains nonempty and is neither printed nor sent; the final tracking title is built separately.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_234
-  reason: The pre-check title remains nonempty and is neither printed nor sent; the final tracking title is built separately.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_239
-  reason: The pre-check body value remains nonempty and is neither printed nor sent; the final tracking body is built separately.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_240
-  reason: The pre-check body value remains nonempty and is neither printed nor sent; the final tracking body is built separately.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_243
-  reason: The pre-check body value remains nonempty and is neither printed nor sent; the final tracking body is built separately.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_244
-  reason: The pre-check body value remains nonempty and is neither printed nor sent; the final tracking body is built separately.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_247
-  reason: The pre-check body value remains nonempty and is neither printed nor sent; the final tracking body is built separately.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_248
-  reason: The pre-check body value remains nonempty and is neither printed nor sent; the final tracking body is built separately.
 - mutant: tools.workflow.issue.x_search_issues__mutmut_14
   reason: GitHub caps per_page at 100, so requesting 101 returns the same pages and results as requesting 100.
 - mutant: tools.workflow.issue.x_upstream_data__mutmut_199
@@ -926,5 +904,5 @@
   reason: A repository name is owner/name with one slash, so every split variant gives the same two parts.
 - mutant: tools.workflow.issue.xǁCardWriterǁcheck__mutmut_10
   reason: A repository name is owner/name with one slash, so every split variant gives the same two parts.
-- mutant: tools.workflow.issue.x_upstream_data__mutmut_397
+- mutant: tools.workflow.issue.x_upstream_data__mutmut_307
   reason: The flag is only tested for truth, and None is false like False.
