@@ -1249,6 +1249,7 @@ class IssueOpen(unittest.TestCase):
             ("a stray ` here\n\n[[A note]]\n\nand ` here", "[[A note]]"),
             ("> ~~~\n> a\n> ~~~\n\n[[A note]]", "[[A note]]"),
             ("> a stray ` here\n>\n> [[A note]]\n>\n> and ` here", "[[A note]]"),
+            ("a stray ` here\n```\na\n```\n[[A note]] and ` here", "[[A note]]"),
         ):
             for options in ((), ("--dry-run",)):
                 with self.subTest(text=text, options=options):
@@ -1274,6 +1275,20 @@ class IssueOpen(unittest.TestCase):
         self.assertEqual(
             (result.returncode, result.stdout), (2, self.refusal("00_Inbox"))
         )
+
+    def test_open_refuses_a_body_that_is_not_a_table(self):
+        text = f'repo = "{REPO}"\nkind = "feature"\ntitle = "A feature"\nscope = "scope:ci"\nbody = "text"\n'
+        for options in ((), ("--dry-run",)):
+            with self.subTest(options=options):
+                result = self.run_open(text, *options)
+                self.assertEqual(
+                    (result.returncode, result.stdout),
+                    (
+                        2,
+                        "body must be a table\nrequired body field done is missing or empty\n",
+                    ),
+                )
+                self.assert_no_writes()
 
     def test_private_repository_accepts_the_vault(self):
         self.state["repository"] = {"private": True, "visibility": "private"}
@@ -1316,6 +1331,7 @@ class IssueOpen(unittest.TestCase):
             "2026_Report, 123_Name, x05_Agents, 05_agents, 05-Agents",
             "my_Templates and Second_Brains",
             "a[[1]",
+            "Write [[`name`]] here",
         ):
             with self.subTest(text=text):
                 result = self.run_open(self.vault_file(text), "--dry-run")
