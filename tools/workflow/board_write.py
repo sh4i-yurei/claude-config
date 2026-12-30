@@ -286,7 +286,7 @@ class Plan:
             batches.append(["outcome"])
         if changing_status:
             batches.extend([[*operations, "going"], ["status"], ["settled"]])
-        elif operations:
+        else:
             batches.append(operations)
         self.changes.append(
             Change(
