@@ -176,6 +176,16 @@ def test_6_what_the_record_says_decides_who_moved_it(
     ]
 
 
+def test_6_a_record_with_two_arrows_is_judged_by_its_last_status(queue, github, write):
+    queue.add(*alpha(), **RUNS)
+    github.draft(
+        body("alpha / one", "Ready"), "Backlog", record="Ready > Blocked > Done"
+    )
+
+    assert "moved by hand to Backlog" in write()
+    assert github.records() == [("Backlog", "Ready > Blocked > Done")]
+
+
 @pytest.mark.parametrize("to", ["Backlog", "Ready"])
 def test_7_an_issue_without_open_rows_may_be_moved_to_backlog_or_ready(
     github, write, to
@@ -251,6 +261,39 @@ def test_9_a_card_moved_before_its_work_was_dropped_is_marked(queue, github, wri
 
     assert one(github)["values"].get("Outcome") == "Dropped"
     assert github.records() == [("Done", "Done")]
+
+
+def test_9_a_failed_dropped_request_is_retried_on_a_moved_card(
+    queue, github, run, write
+):
+    queue.add(*alpha(), state="canceled")
+    text = body("alpha / one", "In progress", "Summary 1")
+    github.draft(
+        text,
+        "Blocked",
+        title="alpha / one",
+        record="In progress",
+    )
+    github.refuse = {"Dropped": "No thanks"}
+
+    assert run("write", "Zebra")[0] == 1
+    assert one(github)["content"]["body"] == text
+    assert one(github)["values"].get("Outcome") != "Dropped"
+    github.refuse = {}
+
+    assert "moved by hand to Blocked" in write()
+    assert one(github)["values"].get("Outcome") == "Dropped"
+    assert github.records() == [("Blocked", "In progress")]
+
+
+def test_9_unfinished_record_and_finished_text_rechecks_canceled_work(
+    queue, github, write
+):
+    queue.add(*alpha(), state="canceled")
+    github.draft(done(), "Ready", title="alpha / one", record="Ready > Done")
+
+    assert "moved by hand" not in write()
+    assert one(github)["values"].get("Outcome") == "Dropped"
 
 
 def test_10_a_card_from_before_the_record_gets_one(queue, github, write):
