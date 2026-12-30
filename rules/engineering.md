@@ -72,8 +72,16 @@ When you know what code does but not what it is called, run
 `XDG_DATA_HOME=~/.cache lumen search --summary -n 5 "<question>"` from the repository root. It
 lists likely places. For an exact name, use grep.
 
-In `~/Documents/Second_Brain` it finds notes by meaning. It leaves out `05_Agents` and
-`workflow-engine-backend-log.md`, so use grep for those. If it stops with an error, use grep and tell
+In `~/Documents/Second_Brain` it finds notes by meaning. Put the search model's instruction in
+front of the question there, on two lines inside the quotes, because it finds the right note more often:
+
+```
+XDG_DATA_HOME=~/.cache lumen search --summary -n 5 "Instruct: Given a web search query, retrieve relevant passages that answer the query
+Query:<question>"
+```
+
+Search code with the plain question. Vault search leaves out `05_Agents` and
+`workflow-engine-backend-log.md`, so use grep for those. If Lumen stops with an error, use grep and tell
 `code-and-vault-lookup-tools-owner@workflow-engine`.
 
 ## Before writing code
