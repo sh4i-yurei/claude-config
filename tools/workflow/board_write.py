@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from issue import IssueError, add_card, graphql, single_line
 
 STATUSES = ("Backlog", "Ready", "In progress", "Blocked", "Waiting on me", "Done")
+RECORD = "Set by program"
 IDENTITY = re.compile(r"(?:Work: .+ / .+|Row: \S+)")
 VARIABLE = re.compile(r"\$(\w+)")
 
@@ -32,6 +33,9 @@ BOARD = """query($owner: String!, $number: Int!, $after: String) {
      outcome: fieldValueByName(name: "Outcome") {
       ... on ProjectV2ItemFieldTextValue { text }
      }
+     record: fieldValueByName(name: "Set by program") {
+      ... on ProjectV2ItemFieldTextValue { text }
+     }
      content {
       __typename
       ... on DraftIssue { id title body creator { login } }
@@ -48,6 +52,11 @@ BOARD = """query($owner: String!, $number: Int!, $after: String) {
 ISSUE = """query($url: URI!) { resource(url: $url) {
  ... on Issue { id number repository { nameWithOwner } }
 } }"""
+CARD_STATUS = """query($item: ID!) { node(id: $item) {
+ ... on ProjectV2Item { status: fieldValueByName(name: "Status") {
+  ... on ProjectV2ItemFieldSingleSelectValue { name }
+ } }
+} }"""
 CREATE_DRAFT = """mutation($board: ID!, $title: String!, $body: String!) {
  add: addProjectV2DraftIssue(input: {projectId: $board, title: $title, body: $body}) {
   projectItem { id }
@@ -59,6 +68,8 @@ OPERATIONS = {
     "status": "updateProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $statusField, value: {singleSelectOptionId: $option}}) { clientMutationId }",
     "asks": "updateProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $asksField, value: {text: $asks}}) { clientMutationId }",
     "outcome": "updateProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $outcomeField, value: {text: $outcome}}) { clientMutationId }",
+    "going": "updateProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $recordField, value: {text: $going}}) { clientMutationId }",
+    "settled": "updateProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $recordField, value: {text: $settled}}) { clientMutationId }",
     "clear_asks": "clearProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $asksField}) { clientMutationId }",
     "clear_outcome": "clearProjectV2ItemFieldValue(input: {projectId: $board, itemId: $item, fieldId: $outcomeField}) { clientMutationId }",
 }
@@ -66,6 +77,10 @@ OPERATIONS = {
 
 class BoardError(Exception):
     """A required board read or write prerequisite failed."""
+
+
+class MovedDuringWrite(Exception):
+    """The card's status changed since the board was read."""
 
 
 @dataclass
@@ -76,6 +91,7 @@ class Change:
     item_id: str = ""
     draft_id: str = ""
     issue_id: str = ""
+    seen_status: str = ""
     batches: list = field(default_factory=list)
 
 
@@ -147,7 +163,7 @@ def problems_with(board):
     problems = [f"no {name} column" for name in STATUSES if name not in options]
     problems += [
         f"no text field {name}"
-        for name in ("Asks", "Outcome")
+        for name in ("Asks", "Outcome", RECORD)
         if fields.get(name, {}).get("dataType") != "TEXT"
     ]
     if board["public"]:
@@ -172,6 +188,20 @@ def current(node, name):
     return value.get("name" if name == "status" else "text") or ""
 
 
+def moved_by_hand(node, wanted):
+    """Recognize a status outside the program's finished or unfinished move."""
+    column = current(node, "status")
+    record = current(node, "record")
+    if not column or column == wanted or not record or record.startswith("?"):
+        return False
+    previous, separator, latest = record.rpartition(" > ")
+    if not separator:
+        latest = record
+    if latest not in STATUSES:
+        return False
+    return column not in (previous, latest)
+
+
 def differences(node, desired):
     said, operations = [], []
     if node["isArchived"]:
@@ -191,8 +221,9 @@ def differences(node, desired):
         if current(node, name) != desired[name]:
             said.append(name)
             operations.append(name if desired[name] else f"clear_{name}")
-    if actual_status != desired["status"]:
-        operations.append("status")
+    if actual_status == desired["status"] and current(node, "record") != actual_status:
+        said.append("set by program")
+        operations.append("settled")
     return said, operations
 
 
@@ -239,13 +270,24 @@ class Plan:
 
     def compare(self, label, node, desired, split_outcome=False):
         said, operations = differences(node, desired)
-        if not operations:
-            self.right += 1
+        actual = current(node, "status")
+        moved = moved_by_hand(node, desired["status"])
+        if moved:
+            said = [part for part in said if part != f"was {actual}"]
+            self.left.append(f"{label}: moved by hand to {actual}")
+        changing_status = actual != desired["status"] and not moved
+        if not operations and not changing_status:
+            if not moved:
+                self.right += 1
             return
-        batches = [operations]
+        batches = []
         if split_outcome and "outcome" in operations:
             operations.remove("outcome")
-            batches.insert(0, ["outcome"])
+            batches.append(["outcome"])
+        if changing_status:
+            batches.extend([[*operations, "going"], ["status"], ["settled"]])
+        else:
+            batches.append(operations)
         self.changes.append(
             Change(
                 label,
@@ -253,17 +295,20 @@ class Plan:
                 desired,
                 item_id=node["id"],
                 draft_id=(node["content"] or {}).get("id", ""),
+                seen_status=actual,
                 batches=batches,
             )
         )
 
     def create(self, label, desired, issue_id=""):
-        operations = ["status"]
-        if desired["asks"]:
-            operations.insert(0, "asks")
+        first = ["asks", "going"] if desired["asks"] else ["going"]
         self.changes.append(
             Change(
-                label, ["new card"], desired, issue_id=issue_id, batches=[operations]
+                label,
+                ["new card"],
+                desired,
+                issue_id=issue_id,
+                batches=[first, ["status"], ["settled"]],
             )
         )
 
@@ -307,9 +352,9 @@ class Plan:
         else:
             reason = "No open row names this work any more."
         body = f"{key}\nStatus: Done\n\n{reason}"
-        known = (
-            current(node, "status") == "Done"
-            and node["content"]["body"].replace("\r\n", "\n") == body
+        # A card with the finished text was looked up already, wherever it was moved since.
+        known = node["content"]["body"].replace("\r\n", "\n") == body and (
+            current(node, "status") == "Done" or moved_by_hand(node, "Done")
         )
         outcome = current(node, "outcome") if known else ""
         if not known and kind == "Work" and not where:
@@ -402,6 +447,7 @@ class Writer:
             "statusField": fields["Status"]["id"],
             "asksField": fields["Asks"]["id"],
             "outcomeField": fields["Outcome"]["id"],
+            "recordField": fields[RECORD]["id"],
         }
         self.started = False
 
@@ -426,6 +472,8 @@ class Writer:
             "asks": change.desired["asks"],
             "outcome": change.desired["outcome"],
             "option": self.options[change.desired["status"]],
+            "going": f"{change.seen_status or '?'} > {change.desired['status']}",
+            "settled": change.desired["status"],
         }
         if not change.item_id:
             if change.issue_id:
@@ -438,10 +486,14 @@ class Writer:
                 )
                 values["item"] = added["add"]["projectItem"]["id"]
         for batch in change.batches:
+            if batch == ["status"] and change.item_id:
+                fresh = graphql(CARD_STATUS, item=change.item_id)["data"]["node"]
+                if fresh is None or current(fresh, "status") != change.seen_status:
+                    raise MovedDuringWrite
             fields = " ".join(f"{name}: {OPERATIONS[name]}" for name in batch)
             names = sorted(set(VARIABLE.findall(fields)))
             declarations = ", ".join(
-                f"${name}: {'String!' if name in ('title', 'body', 'option', 'asks', 'outcome') else 'ID!'}"
+                f"${name}: {'String!' if name in ('title', 'body', 'option', 'asks', 'outcome', 'going', 'settled') else 'ID!'}"
                 for name in names
             )
             self.request(
@@ -477,6 +529,8 @@ def sync(name, address, bot, repositories, cards, held, ended, dry_run):
         else:
             try:
                 writer.apply(change)
+            except MovedDuringWrite:
+                plan.left.append(f"{change.label}: moved while it was being written")
             except IssueError as error:
                 failed.append(f"  {change.label}: {single_line(str(error))}")
                 rate_limited = "rate limit" in str(error).lower()
