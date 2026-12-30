@@ -352,13 +352,12 @@ class Plan:
         else:
             reason = "No open row names this work any more."
         body = f"{key}\nStatus: Done\n\n{reason}"
-        known = (
-            current(node, "status") == "Done"
-            and node["content"]["body"].replace("\r\n", "\n") == body
+        # A card with the finished text was looked up already, wherever it was moved since.
+        known = node["content"]["body"].replace("\r\n", "\n") == body and (
+            current(node, "status") == "Done" or moved_by_hand(node, "Done")
         )
-        moved = moved_by_hand(node, "Done")
-        outcome = current(node, "outcome") if known or moved else ""
-        if not known and not moved and kind == "Work" and not where:
+        outcome = current(node, "outcome") if known else ""
+        if not known and kind == "Work" and not where:
             end = ended(*name.split(" / ", 1))
             if end == "held":
                 self.hold(name)

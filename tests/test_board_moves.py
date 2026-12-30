@@ -222,6 +222,37 @@ def test_9_a_finished_card_that_was_moved_is_not_looked_up_again(queue, github, 
     assert github.mutations == []
 
 
+def test_9_a_moved_card_whose_work_is_held_is_left_alone(queue, github, write):
+    queue.add(*alpha(), "slice:s1", state="done")
+    queue.add("project:alpha", "slice:s1", "issue:gone-4")
+    text = body("alpha / one", "In progress", "Summary 1")
+    github.draft(
+        text, "Blocked", title="alpha / one", record="In progress", Asks="merge it?"
+    )
+
+    assert "Left alone\n  alpha / one: it has a row that isn't placed\n" in write()
+    assert one(github)["content"]["body"] == text
+    assert one(github)["values"]["Asks"] == "merge it?"
+    assert github.mutations == []
+
+
+def test_9_a_card_moved_before_its_work_was_dropped_is_marked(queue, github, write):
+    queue.add(*alpha(), state="canceled")
+    text = body("alpha / one", "In progress", "Summary 1")
+    github.draft(text, "Blocked", title="alpha / one", record="In progress")
+
+    assert "  Done: alpha / one (draft): moved by hand to Blocked\n" in write()
+    assert one(github)["content"]["body"] == done()
+    assert one(github)["values"].get("Outcome") == "Dropped"
+    assert github.records() == [("Blocked", "In progress")]
+
+    one(github)["values"]["Status"] = "Done"
+    write()
+
+    assert one(github)["values"].get("Outcome") == "Dropped"
+    assert github.records() == [("Done", "Done")]
+
+
 def test_10_a_card_from_before_the_record_gets_one(queue, github, write):
     queue.add(*alpha())
     text = body("alpha / one", "Ready", "Summary 1")
