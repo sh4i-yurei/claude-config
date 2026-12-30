@@ -496,8 +496,8 @@ def test_22_an_issue_without_open_rows_goes_where_its_state_says(
     was = [] if before == after else [f"was {before}" if before else "had no status"]
     said = ", ".join([*was, "asks", *(["outcome"] if outcome else [])])
     assert out == f"Changed\n  {after}: engine#7: {said}\n" + total(1)
-    # An issue says by its own state that it was dropped, so one request is enough.
-    assert len(github.mutations) == 1
+    # An issue says by its own state that it was dropped, so that needs no request of its own.
+    assert len(github.mutations) == (1 if before == after else 3)
 
 
 def test_23_a_closed_issue_with_open_rows_keeps_the_status_of_the_rows(
@@ -780,7 +780,7 @@ def test_30_dropped_work_that_starts_again_is_no_longer_dropped(queue, github, w
 
     assert "  Ready: alpha / one (draft): was Done, text, outcome\n" in write()
     assert github.cards() == [("Ready", "alpha / one", None, None)]
-    assert len(github.mutations) == 1
+    assert len(github.mutations) == 3
 
 
 # Refusals: nothing is written
@@ -806,7 +806,7 @@ def test_30_dropped_work_that_starts_again_is_no_longer_dropped(queue, github, w
         ),
         (
             {"text_fields": {"Asks": "TITLE"}},
-            "Zebra can't be written: no text field Asks, no text field Outcome",
+            "Zebra can't be written: no text field Asks, no text field Outcome, no text field Set by program",
         ),
         ({"number": 9}, "Could not resolve to a ProjectV2 with the number 1."),
         ({"owner": "other"}, "no board 1 of sh4i-yurei can be read"),
@@ -893,6 +893,7 @@ def test_35_a_dry_run_says_what_would_change_and_writes_nothing(queue, github, r
         0,
         (
             "Can't be written yet\n  no text field Outcome\n"
+            "  no text field Set by program\n"
             "Would change\n"
             "  Ready: alpha / one (draft): new card\n"
             "  Done: alpha / two (draft): was Ready, text\n"
@@ -938,7 +939,7 @@ def test_37_a_rate_limit_stops_the_run(queue, github, run):
         "  Ready: alpha / c (draft): not tried\n"
         "  Ready: alpha / d (draft): not tried\n" + total(1, failed=3),
     )
-    assert len(github.mutations) == 3
+    assert len(github.mutations) == 5
 
 
 def test_38_a_card_added_without_its_status_is_put_right_next_time(
@@ -955,13 +956,16 @@ def test_38_a_card_added_without_its_status_is_put_right_next_time(
     assert github.cards() == [("Ready", "alpha / one", None, None)]
 
 
-def test_39_writes_are_a_second_apart_and_one_card_is_one_request(queue, github, write):
+def test_39_writes_are_a_second_apart_and_a_status_takes_three_requests(
+    queue, github, write
+):
     queue.add(*alpha("a"))
     queue.add(*alpha("b"), **WAITS)
     github.draft(body("alpha / b", "Ready"), "Ready")
     write()
 
-    assert github.events == ["write", 1, "write", 1, "write"]
+    # A new card is added first, and each status has a record before and after it.
+    assert github.events == ["write", *[1, "write"] * 6]
 
 
 # The command line

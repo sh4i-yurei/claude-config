@@ -69,6 +69,7 @@ SCHEMA = build_schema(
       viewer: User!
       repositoryOwner(login: String!): Organization
       resource(url: URI!): UniformResourceLocatable
+      node(id: ID!): ProjectV2Item
     }
     input AddProjectV2DraftIssueInput { projectId: ID! title: String! body: String }
     input AddProjectV2ItemByIdInput { projectId: ID! contentId: ID! }
@@ -94,7 +95,8 @@ SCHEMA = build_schema(
 )
 STATUSES = ("Backlog", "Ready", "In progress", "Blocked", "Waiting on me", "Done")
 BOT = "board-bot"
-TEXT_FIELDS = ("Asks", "Outcome")
+RECORD = "Set by program"
+TEXT_FIELDS = ("Asks", "Outcome", RECORD)
 
 
 class FakeGitHub:
@@ -113,6 +115,7 @@ class FakeGitHub:
         self.mutations = []
         self.events = []
         self.refuse = {}
+        self.before_read = {}
         self.built_in_status = None
 
     # What a test puts on the board, and what it reads back.
@@ -154,7 +157,11 @@ class FakeGitHub:
             "isArchived": fields.pop("archived", False),
             "createdAt": f"2026-12-{day:02}T00:00:00Z",
             "content": content,
-            "values": {"Status": status, **fields},
+            "values": {
+                "Status": status,
+                RECORD: fields.pop("record", status),
+                **fields,
+            },
         }
         item["fieldValueByName"] = lambda info, name: self._value(item, name)
         self.items.append(item)
@@ -177,6 +184,13 @@ class FakeGitHub:
         if content is None or content["__typename"] == "DraftIssue":
             return content and content["title"]
         return f"{content['repository']['nameWithOwner']}#{content['number']}"
+
+    def records(self):
+        """Return every card as (status, what the program recorded), in the board's order."""
+        return [
+            (item["values"].get("Status"), item["values"].get(RECORD))
+            for item in self.items
+        ]
 
     # The program under test starts `gh` with this.
 
@@ -228,6 +242,12 @@ class FakeGitHub:
 
     def resource(self, info, url):
         return next((each for each in self.issues.values() if each["url"] == url), None)
+
+    def node(self, info, id):
+        item = next((each for each in self.items if each["id"] == id), None)
+        if item and id in self.before_read:
+            item["values"]["Status"] = self.before_read.pop(id)
+        return item
 
     def _board(self, info, number):
         if number != self.number:
@@ -305,6 +325,7 @@ class FakeGitHub:
             self.built_in_status,
             title=input["title"],
             creator=self.login,
+            record=None,
         )
         return {"projectItem": item}
 
@@ -315,7 +336,8 @@ class FakeGitHub:
             if item["content"] is issue:
                 item["isArchived"] = False
                 return {"item": item}
-        item = self._item(next(self.ids), issue, self.built_in_status, 1, {})
+        fields = {"record": None}
+        item = self._item(next(self.ids), issue, self.built_in_status, 1, fields)
         return {"item": item}
 
     def unarchiveProjectV2Item(self, info, input):
