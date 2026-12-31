@@ -1653,14 +1653,13 @@ class IssueReady(unittest.TestCase):
         for args, expected in (
             (
                 ["--help"],
-                "usage: issue.py [-h] {open,upstream,check-upstream,debt,ready} ...\n\n"
-                "Open checked GitHub issues, file review debt, and check readiness.\n\n"
+                "usage: issue.py [-h] {open,upstream,check-upstream,ready} ...\n\n"
+                "Open checked GitHub issues and check readiness.\n\n"
                 "positional arguments:\n"
-                "  {open,upstream,check-upstream,debt,ready}\n"
+                "  {open,upstream,check-upstream,ready}\n"
                 "    open                create a checked issue from a TOML file\n"
                 "    upstream            file an approved issue outside our boards\n"
                 "    check-upstream      check text before publishing upstream\n"
-                "    debt                file a build's review leftovers from its final round\n"
                 "    ready               check an issue's Definition of Ready\n\n"
                 "options:\n"
                 "  -h, --help            show this help message and exit\n",

@@ -10,11 +10,6 @@ import tomllib
 
 args = sys.argv[1:]
 fixtures = Path(os.environ["FAKE_GH_FIXTURES"])
-debt_fixtures = (
-    Path(os.environ["FAKE_GH_DEBT_FIXTURES"])
-    if "FAKE_GH_DEBT_FIXTURES" in os.environ
-    else None
-)
 calls = Path(os.environ["FAKE_GH_CALLS"])
 with calls.open("a") as out:
     out.write(json.dumps({"args": args, "input": sys.stdin.read()}) + "\n")
@@ -174,79 +169,8 @@ if args[:1] == ["api"]:
         ):
             result["data"]["repositoryOwner"] = None
     elif method == "GET":
-        if (
-            endpoint == "repos/sh4i-yurei/claude-config/pulls/69/reviews"
-            and debt_fixtures
-        ):
-            query = (
-                dict(part.split("=", 1) for part in args[1].split("?", 1)[1].split("&"))
-                if "?" in args[1]
-                else {}
-            )
-            page = query.get("page")
-            if (
-                query.get("per_page") != "100"
-                or not page
-                or not page.isdecimal()
-                or int(page) < 1
-            ):
-                print(
-                    "reviews require per_page=100 and a positive page", file=sys.stderr
-                )
-                sys.exit(1)
-            reviews = state.get("reviews")
-            if reviews is None:
-                reviews = json.loads(
-                    (debt_fixtures / "pull-69-reviews.json").read_text()
-                )
-            start = (int(page) - 1) * 100
-            result = reviews[start : start + 100]
-        elif endpoint.endswith("/issues/67/sub_issues") and debt_fixtures:
-            result = state.get("sub_issues_response")
-            if result is None:
-                result = json.loads(
-                    (debt_fixtures / "issue-67-sub-issues.json").read_text()
-                )
-        elif endpoint.endswith("/issues/67") and debt_fixtures:
-            result = json.loads((debt_fixtures / "issue-67.json").read_text())
-        elif endpoint.endswith("/issues/28/sub_issues") and debt_fixtures:
-            result = (
-                json.loads((debt_fixtures / "issue-28-sub-issues.json").read_text())
-                if not state.get("empty_sub_issues")
-                else []
-            )
-            result = state.get("sub_issues_response", result)
-        elif endpoint.endswith("/issues/1/sub_issues") and debt_fixtures:
-            result = []
-        elif endpoint.endswith("/issues/23/sub_issues") and debt_fixtures:
-            result = json.loads(
-                (debt_fixtures / "issue-23-sub-issues.json").read_text()
-            )
-        elif endpoint.endswith("/issues/74/sub_issues") and debt_fixtures:
-            result = json.loads(
-                (debt_fixtures / "issue-74-sub-issues.json").read_text()
-            )
-            if state.get("empty_sub_issues"):
-                result = []
-        elif endpoint.endswith("/issues/36/sub_issues") and debt_fixtures:
-            result = json.loads(
-                (debt_fixtures / "issue-36-sub-issues.json").read_text()
-            )
-        elif endpoint.endswith("/issues/28") and debt_fixtures:
-            result = json.loads((debt_fixtures / "issue-28.json").read_text())
-            if state.get("remove_issue_labels"):
-                result.pop("labels")
-        elif endpoint.endswith("/issues/74") and debt_fixtures:
-            result = json.loads((debt_fixtures / "issue-74.json").read_text())
-        elif endpoint.endswith("/issues/36") and debt_fixtures:
-            result = json.loads((debt_fixtures / "issue-36.json").read_text())
-        elif endpoint.endswith("/issues/1") and debt_fixtures:
-            result = json.loads((debt_fixtures / "issue-28.json").read_text())
-            result["number"] = 1
-        elif endpoint.endswith("/contents/.github/ISSUE_TEMPLATE"):
-            if "keepbreathing-infra" in endpoint and state.get(
-                "debt_current_infra_forms"
-            ):
+        if endpoint.endswith("/contents/.github/ISSUE_TEMPLATE"):
+            if "keepbreathing-infra" in endpoint and state.get("current_infra_forms"):
                 print("HTTP 404: Not Found", file=sys.stderr)
                 sys.exit(1)
             if endpoint.startswith("repos/missing-owner/.github/"):

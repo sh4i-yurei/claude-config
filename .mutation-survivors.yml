@@ -121,36 +121,6 @@
   reason: json.loads accepts bytes as well as text, so dropping text=True leaves the status result unchanged.
 - mutant: skills.research.scripts.lookup.x_credential_statuses__mutmut_67
   reason: None and False both fail the unlocked check, so malformed JSON produces the same status.
-- mutant: tools.workflow.issue.x_review_result__mutmut_5
-  reason: >-
-    False and None are both false in the only condition that reads in_response
-    before the Response heading. No block selection or command output changes.
-- mutant: tools.workflow.issue.x_review_blocks__mutmut_2
-  reason: >-
-    False and None are both false when the parser tests whether it is inside a
-    fenced block. The state is set to True before any block content is read.
-- mutant: tools.workflow.issue.x_review_blocks__mutmut_4
-  reason: >-
-    The content list is reset to an empty list at the start of every json block.
-    Its initial value is never read through the command.
-- mutant: tools.workflow.issue.x_review_blocks__mutmut_16
-  reason: >-
-    False and None are both false after a closing fence. Both states lead to the
-    same next block selection and command result.
-- mutant: tools.workflow.issue.x_file_debt_rounds__mutmut_74
-  reason: >-
-    Once duplicate round files are refused, the final round's file is always
-    the given file. Re-reading it returns the same review result as the first
-    read when the handoff is stable during the command. Testing the difference
-    would require changing the input file between two internal reads.
-- mutant: tools.workflow.issue.x_debt_rounds__mutmut_118
-  reason: >-
-    A missing or empty sub-issue body becomes either an empty string or XXXX.
-    Neither contains a final round's review file name or URL, so the refusal and writes agree.
-- mutant: tools.workflow.issue.x_debt_rounds__mutmut_130
-  reason: >-
-    A missing or empty sub-issue body becomes either an empty string or XXXX.
-    Neither contains an earlier round's review file name or URL, so the refusal and writes agree.
 - mutant: tools.workflow.issue.x_open_data__mutmut_12
   reason: mapped starts false and is read only for truth, so None gives the same validation and output.
 - mutant: tools.workflow.issue.x_open_data__mutmut_129

@@ -286,7 +286,7 @@ ones struck through, pointing at the decision that settled them.
 A risk is something that might go wrong. A known limit is a deliberate shortcut that is already
 true. Both go under **Risks**, but a known limit is named plainly, with the reason it was accepted
 and what remains incomplete, so a conscious trade-off doesn't turn into an invisible assumption.
-If the project has a repository, mirror it as a `tech-debt` issue labelled `debt:deliberate`: the
+If the project has a repository, mirror it as a `tech-debt` issue labelled `debt:deliberate`, with a `priority`: the
 note keeps the reason, and the issue keeps the work visible where changes are made.
 
 **A shortcut only counts as deliberate if the record shows someone chose it.** Search the

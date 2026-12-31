@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import base64
 import io
 import json
@@ -376,7 +376,9 @@ class IssueOpen(unittest.TestCase):
 
     def test_dry_run_adds_global_labels_in_input_order(self):
         result = self.run_open(
-            self.valid('labels = ["tech-debt", "debt:code", "debt:accidental"]'),
+            self.valid(
+                'priority = "P3"\nlabels = ["tech-debt", "debt:code", "debt:accidental"]'
+            ),
             "--dry-run",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -388,7 +390,9 @@ class IssueOpen(unittest.TestCase):
 
     def test_open_adds_global_labels_and_prints_them(self):
         result = self.run_open(
-            self.valid('labels = ["tech-debt", "debt:code", "debt:accidental"]')
+            self.valid(
+                'priority = "P3"\nlabels = ["tech-debt", "debt:code", "debt:accidental"]'
+            )
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         created = self.issue_creates()
@@ -408,7 +412,8 @@ class IssueOpen(unittest.TestCase):
 
     def test_dry_run_drops_duplicate_global_labels(self):
         result = self.run_open(
-            self.valid('labels = ["tech-debt", "tech-debt"]'), "--dry-run"
+            self.valid('priority = "P3"\nlabels = ["tech-debt", "tech-debt"]'),
+            "--dry-run",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
@@ -506,7 +511,7 @@ class IssueOpen(unittest.TestCase):
                     self.assert_no_writes()
 
     def test_each_repository_scope_plans_its_exact_issue_labels(self):
-        self.state["debt_current_infra_forms"] = True
+        self.state["current_infra_forms"] = True
         self.save()
         scopes = {
             REPO: ("ci", "hooks", "rules", "skills", "tools", "vale", "workflow"),
@@ -561,7 +566,9 @@ class IssueOpen(unittest.TestCase):
         ).decode()
         form_path.write_text(json.dumps(form))
         self.env["FAKE_GH_FIXTURES"] = str(fixtures)
-        result = self.run_open(self.valid('labels = ["tech-debt"]'), "--dry-run")
+        result = self.run_open(
+            self.valid('priority = "P3"\nlabels = ["tech-debt"]'), "--dry-run"
+        )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             self.create_request(result.stdout)["labels"], ["scope:ci", "tech-debt"]
@@ -740,6 +747,15 @@ class IssueOpen(unittest.TestCase):
             ],
         )
         self.assertFalse(self.calls())
+
+    def test_issue_one_is_looked_up_as_a_parent_and_a_blocker(self):
+        for key in ("parent = 1", "blocked_by = [1]"):
+            with self.subTest(key=key):
+                result = self.run_open(self.valid(key), "--dry-run")
+                self.assertEqual(
+                    (result.returncode, result.stdout),
+                    (2, f"{REPO} issue #1 does not exist\n"),
+                )
 
     def test_unmapped_repo_skips_dependent_checks(self):
         data = self.valid('milestone = "absent"\nparent = 777\nblocked_by = [778]')
@@ -1430,6 +1446,71 @@ class IssueOpen(unittest.TestCase):
                 self.assertEqual(self.priority_reads(), [])
                 self.assert_no_writes()
 
+    def test_tech_debt_without_a_priority_is_refused(self):
+        refusal = "priority is missing: a tech-debt issue needs one of: P1, P2, P3\n"
+        for labels in ('["tech-debt"]', '["debt:code", "tech-debt"]'):
+            for options in ((), ("--dry-run",)):
+                with self.subTest(labels=labels, options=options):
+                    result = self.run_open(self.valid(f"labels = {labels}"), *options)
+                    self.assertEqual((result.returncode, result.stdout), (2, refusal))
+                    self.assertEqual(self.priority_reads(), [])
+                    self.assert_no_writes()
+
+    def test_missing_priority_is_named_after_the_other_problems(self):
+        result = self.run_open(
+            self.valid('labels = ["tech-debt", "type:fix"]\nunknown = 1'), "--dry-run"
+        )
+        self.assertEqual(
+            (result.returncode, result.stdout.splitlines()),
+            (
+                2,
+                [
+                    "unknown file key unknown",
+                    "labels: type:fix is set by the issue form, not the labels list",
+                    "priority is missing: a tech-debt issue needs one of: P1, P2, P3",
+                ],
+            ),
+        )
+
+    def test_a_wrong_priority_on_tech_debt_is_named_once(self):
+        result = self.run_open(
+            self.valid('priority = ""\nlabels = ["tech-debt"]'), "--dry-run"
+        )
+        self.assertEqual(
+            (result.returncode, result.stdout),
+            (2, "priority must be one of: P1, P2, P3\n"),
+        )
+
+    def test_other_labels_need_no_priority(self):
+        for labels in ('["debt:code"]', "[]"):
+            with self.subTest(labels=labels):
+                result = self.run_open(self.valid(f"labels = {labels}"), "--dry-run")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("Would set Priority", result.stdout)
+
+    def test_labels_as_text_is_only_a_shape_problem(self):
+        result = self.run_open(self.valid('labels = "tech-debt"'), "--dry-run")
+        self.assertEqual(
+            (result.returncode, result.stdout),
+            (2, "labels must be a list of label names\n"),
+        )
+
+    def test_debt_command_is_gone(self):
+        errors = io.StringIO()
+        with redirect_stderr(errors), self.assertRaises(SystemExit) as stopped:
+            issue_tool.main(["debt", "review.md"])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("invalid choice: 'debt'", errors.getvalue())
+
+    def test_missing_command_exits_two(self):
+        errors = io.StringIO()
+        with redirect_stderr(errors), self.assertRaises(SystemExit) as stopped:
+            issue_tool.main([])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn(
+            "the following arguments are required: command", errors.getvalue()
+        )
+
     def test_board_without_the_priority_option_refuses_before_write(self):
         answer = json.loads((FIXTURES / "priority-query.json").read_text())
         del answer["data"]["repositoryOwner"]["projectV2"]["field"]["options"][1]
@@ -1576,6 +1657,9 @@ class Validate(unittest.TestCase):
                     issue_tool.validate(self.data(milestone=milestone), scopes=set()),
                     ["milestone must be a title or positive number"],
                 )
+
+    def test_issue_one_is_a_valid_parent_number(self):
+        self.assertEqual(issue_tool.validate(self.data(parent=1), scopes=set()), [])
 
     def test_blocked_by_must_be_a_nonempty_list(self):
         self.assertEqual(
