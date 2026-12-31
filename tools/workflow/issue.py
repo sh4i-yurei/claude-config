@@ -32,14 +32,18 @@ def single_line(text):
     return " ".join(text.split())
 
 
-def gh(args, payload=None, graphql_errors=False, env=None):
-    result = subprocess.run(
-        ["gh", *args],
-        input=json.dumps(payload) if payload is not None else "",
-        text=True,
-        capture_output=True,
-        env=env,
-    )
+def gh(args, payload=None, graphql_errors=False, env=None, timeout=None):
+    try:
+        result = subprocess.run(
+            ["gh", *args],
+            input=json.dumps(payload) if payload is not None else "",
+            text=True,
+            capture_output=True,
+            env=env,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise IssueError(f"gh gave no answer within {timeout} seconds") from error
     if result.returncode:
         if graphql_errors:
             try:
@@ -57,7 +61,9 @@ def gh(args, payload=None, graphql_errors=False, env=None):
     try:
         return json.loads(result.stdout)
     except json.JSONDecodeError as error:
-        raise IssueError(f"gh returned invalid JSON for {' '.join(args)}") from error
+        # A GraphQL request's arguments hold the text of the cards.
+        said = args[:2] if args[:2] == ["api", "graphql"] else args
+        raise IssueError(f"gh returned invalid JSON for {' '.join(said)}") from error
 
 
 def api(endpoint, payload=None):
@@ -77,12 +83,12 @@ LINKED_BRANCHES_QUERY = "query($owner: String!, $name: String!, $number: Int!, $
 CLOSING_PULLS_QUERY = "query($owner: String!, $name: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $name) { issue(number: $number) { closedByPullRequestsReferences(first: 100, after: $cursor, includeClosedPrs: false) { pageInfo { hasNextPage endCursor } nodes { number state headRefName repository { nameWithOwner } } } } } }"
 
 
-def graphql(query, env=None, **variables):
+def graphql(query, env=None, timeout=None, **variables):
     args = ["api", "graphql", "-f", f"query={query}"]
     for name, value in variables.items():
         if value is not None:
             args.extend(["-F" if type(value) is int else "-f", f"{name}={value}"])
-    return gh(args, graphql_errors=True, env=env)
+    return gh(args, graphql_errors=True, env=env, timeout=timeout)
 
 
 # Cards are written through GraphQL: `gh project` asks for the board owner's type, which the
@@ -92,9 +98,11 @@ SET_CARD = "mutation($board: ID!, $item: ID!, $field: ID!, $option: String!) { u
 WRITER_QUERY = "query($owner: String!, $name: String!, $board: ID!) { viewer { login } node(id: $board) { ... on ProjectV2 { viewerCanUpdate } } repository(owner: $owner, name: $name) { id } }"
 
 
-def add_card(board_id, content_id, env=None):
+def add_card(board_id, content_id, env=None, timeout=None):
     """Put an issue on a board and return its card's id; a card already there is returned."""
-    response = graphql(ADD_CARD, env=env, board=board_id, content=content_id)
+    response = graphql(
+        ADD_CARD, env=env, timeout=timeout, board=board_id, content=content_id
+    )
     try:
         return response["data"]["addProjectV2ItemById"]["item"]["id"]
     except (KeyError, TypeError) as error:
