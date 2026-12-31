@@ -69,8 +69,7 @@ Running setup again changes nothing.
 
 `deniedMcpServers` lists the connectors Claude Code blocks. Setup replaces the whole live list
 with the one in `user-settings.json` and prints each entry it takes out, so an entry added only
-to the live file goes at the next run. The Firecrawl entry is there until 19 January 2027; the
-other four stay.
+to the live file goes at the next run.
 
 Taking a hook out of `user-settings.json` leaves it in the live `~/.claude/settings.json`, so
 undoing a registration means deleting it there too.

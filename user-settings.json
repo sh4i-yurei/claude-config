@@ -138,9 +138,6 @@
     },
     {
       "serverUrl": "https://mcp.indeed.com/*"
-    },
-    {
-      "serverUrl": "https://mcp.firecrawl.dev/*"
     }
   ]
 }

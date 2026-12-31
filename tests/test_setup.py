@@ -624,7 +624,7 @@ def notice_env(home):
 def setup_script(home):
     return subprocess.run(
         ["bash", str(ROOT / "setup.sh"), "--home", str(home)],
-        env=notice_env(home),
+        env=subprocess_env(home.parent, home),
         capture_output=True,
         text=True,
         check=True,
@@ -730,7 +730,6 @@ def test_tracked_denied_servers():
         {"serverUrl": "https://calendarmcp.googleapis.com/*"},
         {"serverUrl": "https://drivemcp.googleapis.com/*"},
         {"serverUrl": "https://mcp.indeed.com/*"},
-        {"serverUrl": "https://mcp.firecrawl.dev/*"},
     ]
 
 
@@ -818,6 +817,30 @@ def test_reordered_and_repeated_denied_servers_are_not_removals(tmp_path, capsys
     lines = run(home, capsys)
     assert json.loads(path.read_text())["deniedMcpServers"] == denied(home)
     assert not [line for line in lines if line.startswith("Removed")]
+
+
+def test_a_removed_entry_listed_twice_is_reported_twice(tmp_path, capsys):
+    home = tmp_path / "twice"
+    entry = {"serverUrl": "https://old.example/*"}
+    write_live(home, {"deniedMcpServers": [entry, entry]})
+    lines = run(home, capsys)
+    assert [line for line in lines if line.startswith("Removed")] == [
+        'Removed from deniedMcpServers: {"serverUrl": "https://old.example/*"}'
+    ] * 2
+
+
+def test_a_change_to_the_hooks_alone_is_written(tmp_path, capsys):
+    home = tmp_path / "hooks-only"
+    path = write_live(
+        home,
+        {
+            "attribution": tracked(home)["attribution"],
+            "hooks": {},
+            "deniedMcpServers": denied(home),
+        },
+    )
+    assert run(home, capsys)[-1] == f"Updated: {path}"
+    assert json.loads(path.read_text())["hooks"] == tracked(home)["hooks"]
 
 
 def test_documentation_names_the_denied_servers_list():
