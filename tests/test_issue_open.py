@@ -748,6 +748,15 @@ class IssueOpen(unittest.TestCase):
         )
         self.assertFalse(self.calls())
 
+    def test_issue_one_is_looked_up_as_a_parent_and_a_blocker(self):
+        for key in ("parent = 1", "blocked_by = [1]"):
+            with self.subTest(key=key):
+                result = self.run_open(self.valid(key), "--dry-run")
+                self.assertEqual(
+                    (result.returncode, result.stdout),
+                    (2, f"{REPO} issue #1 does not exist\n"),
+                )
+
     def test_unmapped_repo_skips_dependent_checks(self):
         data = self.valid('milestone = "absent"\nparent = 777\nblocked_by = [778]')
         data = data.replace(REPO, "sh4i-yurei/new-repo").replace(
