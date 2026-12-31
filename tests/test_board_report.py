@@ -126,3 +126,14 @@ def test_02_something_else_than_a_report_is_refused(reports, body):
 def test_03_another_version_is_told_apart_whatever_else_it_holds(reports, version):
     with pytest.raises(reports.OtherVersion):
         reports.parse(json.dumps({"version": version, "new": "field"}))
+
+
+def test_02_an_issue_repository_with_nul_names_the_issue_field(reports):
+    with pytest.raises(reports.ReportError) as refused:
+        reports.parse(changed((*CARD, "issue"), ["eng\0ine", 7]))
+    assert str(refused.value) == "reading.cards[1].issue"
+
+
+def test_02_issue_number_one_is_accepted(reports):
+    reading = reports.parse(changed((*CARD, "issue"), ["engine", 1]))
+    assert reading.cards[1].issue == ("engine", 1)

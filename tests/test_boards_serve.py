@@ -975,7 +975,7 @@ def test_25_a_stop_finishes_the_card_and_starts_no_other(
     file = tmp_path / "settings.toml"
     file.write_text(text_of(tmp_path, port=port))
     nap = time.sleep
-    monkeypatch.setattr("time.sleep", lambda seconds: nap(0.01))
+    monkeypatch.setattr("time.sleep", lambda seconds: nap(min(seconds, 0.01)))
     monkeypatch.setattr(program, "REST", timedelta(0))
     answer = type(github).run
 
@@ -1030,7 +1030,9 @@ def test_25_a_card_that_cannot_be_finished_in_time_is_said(
         go_on.wait(5)
 
     monkeypatch.setattr(program.Service, "work", stuck)
+    before = set(threading.enumerate())
     assert program.main(["--settings", str(file)]) == 1
+    assert all(thread.daemon for thread in set(threading.enumerate()) - before)
     go_on.set()
     assert capsys.readouterr().err == "boards_serve: stopped before the run had ended\n"
 
@@ -1101,3 +1103,168 @@ def test_24_an_address_given_twice_in_other_letters_is_refused(
     assert program.main(["--settings", str(file)]) == 2
     said = "boards_serve: boards[1].name: the board is named twice\n"
     assert capsys.readouterr().err == said
+
+
+def test_ci_two_distinct_repositories_are_accepted(program, tmp_path):
+    file = tmp_path / "settings.toml"
+    boards = ZEBRA.replace(
+        '["sh4i-yurei/engine"]', '["sh4i-yurei/engine", "other/second"]'
+    )
+    file.write_text(text_of(tmp_path, boards=boards))
+    assert program.load_settings(file).boards[0].repositories == (
+        "sh4i-yurei/engine",
+        "other/second",
+    )
+
+
+def test_ci_second_board_with_the_same_name_is_refused(program, tmp_path):
+    file = tmp_path / "settings.toml"
+    other = ZEBRA.replace("number = 1", "number = 2")
+    file.write_text(text_of(tmp_path, boards=ZEBRA + other))
+    with pytest.raises(program.SettingsError) as refused:
+        program.load_settings(file)
+    assert str(refused.value) == "boards[1].name: the board is named twice"
+
+
+def test_ci_missing_settings_file_names_the_filesystem_error(program, tmp_path):
+    with pytest.raises(program.SettingsError) as refused:
+        program.load_settings(tmp_path / "absent.toml")
+    assert "No such file or directory" in str(refused.value)
+
+
+def test_ci_a_closed_log_stream_does_not_stop_a_run(
+    program, writer, github, monkeypatch
+):
+    class Closed:
+        def write(self, text):
+            raise ValueError("closed")
+
+        flush = write
+
+    monkeypatch.setattr(sys, "stdout", Closed())
+    program.log("listening on example")
+    writer.send(card())
+    assert statuses(github) == [("alpha / one", "Ready")]
+
+
+def test_ci_listening_line_is_flushed_while_service_runs(program, writer):
+    class Buffered:
+        def __init__(self):
+            self.pending = ""
+            self.visible = ""
+
+        def write(self, value):
+            self.pending += value
+
+        def flush(self):
+            self.visible += self.pending
+            self.pending = ""
+
+    stream = Buffered()
+    program.log(f"listening on 127.0.0.1:{writer.port}", stream)
+    assert stream.visible == f"listening on 127.0.0.1:{writer.port}\n"
+    assert writer.alive()[0] == 200
+
+
+def test_ci_main_requires_settings_and_explains_it(program, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        program.main([])
+    assert stopped.value.code == 2
+    assert "--settings" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit) as helped:
+        program.main(["--help"])
+    assert helped.value.code == 0
+    help_text = capsys.readouterr().out
+    assert (
+        "Keep the allowed project boards like the cards that reports bring."
+        in help_text
+    )
+    assert any(
+        line.strip().endswith("the settings file") for line in help_text.splitlines()
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "headers", "status", "error"),
+    [
+        ("GET", b"Host: boards.example.ts.net\r\n", 404, "not found"),
+        ("POST", b"Host: boards.example.ts.net\r\n", 400, "Content-Length"),
+        ("POST", b"Content-Length: 0\r\n", 403, "host"),
+    ],
+)
+def test_ci_missing_wire_headers_get_the_documented_answer(
+    writer, method, headers, status, error
+):
+    with socket.create_connection(("127.0.0.1", writer.port), 5) as line:
+        line.sendall(f"{method} /v1/report HTTP/1.0\r\n".encode() + headers + b"\r\n")
+        answer = http.client.HTTPResponse(line)
+        answer.begin()
+        assert answer.status == status
+        assert json.loads(answer.read()) == {"error": error}
+
+
+def test_ci_token_containing_a_space_is_accepted(writer):
+    token = "two words"
+    writer.start(sender_token_sha256=hashlib.sha256(token.encode()).hexdigest())
+    assert (
+        writer.ask(body=json.dumps(REPORT), Authorization=f"Bearer {token}")[0] == 200
+    )
+
+
+def test_ci_report_response_has_json_type_and_exact_length(writer):
+    line = http.client.HTTPConnection("127.0.0.1", writer.port, timeout=5)
+    line.request(
+        "POST",
+        "/v1/report",
+        json.dumps(REPORT),
+        {"Host": HOST, "Authorization": f"Bearer {TOKEN}"},
+    )
+    answer = line.getresponse()
+    body = answer.read()
+    assert answer.status == 200
+    assert answer.getheader("Content-Type") == "application/json"
+    assert int(answer.getheader("Content-Length")) == len(body)
+    assert json.loads(body)["version"] == 1
+    line.close()
+
+
+def test_ci_no_first_reading_means_no_run(writer, github):
+    writer.after(seconds=10)
+    writer.service.step()
+    assert github.requests == []
+
+
+def test_ci_answer_matches_the_wire_fixture(writer):
+    fixture = Path(__file__).parent / "fixtures/board_reports/answer.json"
+    writer.service.wanted["Zebra"] = {("alpha", "five")}
+    writer.service.failing["Zebra"] = {
+        "alpha / three": (
+            writer.now - timedelta(minutes=15),
+            "it has a row that isn't placed",
+        )
+    }
+    assert writer.alive() == (200, json.loads(fixture.read_text()))
+
+
+def test_ci_two_failed_cards_have_one_exact_log_line(writer, github, capsys):
+    github.refuse = {"alpha / one": "No one", "alpha / two": "No two"}
+    writer.send(card(), card("two"))
+    assert capsys.readouterr().out == (
+        "Zebra: 0 changed, 2 failed; Ready: alpha / one (draft): No one; "
+        "Ready: alpha / two (draft): No two\n"
+    )
+
+
+def test_ci_fault_outside_boards_allows_a_new_reading_after_ten_seconds(
+    program, writer, github, monkeypatch
+):
+    with monkeypatch.context() as patch:
+        patch.setattr(program.Service, "misplaced", lambda *_: 1 / 0)
+        writer.report(card())
+        writer.after(seconds=10)
+        writer.service.step()
+    writer.after(seconds=10)
+    writer.report(card(status="Blocked"))
+    writer.service.step()
+    assert statuses(github) == [("alpha / one", "Blocked")]
