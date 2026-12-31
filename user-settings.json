@@ -125,5 +125,22 @@
         ]
       }
     ]
-  }
+  },
+  "deniedMcpServers": [
+    {
+      "serverUrl": "https://gmailmcp.googleapis.com/*"
+    },
+    {
+      "serverUrl": "https://calendarmcp.googleapis.com/*"
+    },
+    {
+      "serverUrl": "https://drivemcp.googleapis.com/*"
+    },
+    {
+      "serverUrl": "https://mcp.indeed.com/*"
+    },
+    {
+      "serverUrl": "https://mcp.firecrawl.dev/*"
+    }
+  ]
 }

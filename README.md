@@ -60,11 +60,17 @@ bash ~/Documents/claude-config/setup.sh
 
 Setup links `skills/`, `hooks/`, `rules/` and `roles/` into `~/.claude`. It keeps anything
 in the way as a timestamped backup and leaves a correct link alone. It merges
-`user-settings.json` into `~/.claude/settings.json`, owning only the attribution setting
-and registrations of the hooks in `hooks/`. It also registers one command whose script belongs
-to workflow-engine and not to `hooks/`: `seat-handover notice`, after every tool call and at the
-end of a turn. The command does nothing where `~/.local/bin/seat-handover` isn't installed.
-Every other setting and hook in that file stays. Running setup again changes nothing.
+`user-settings.json` into `~/.claude/settings.json`, where it owns the attribution setting,
+the `deniedMcpServers` list and registrations of the hooks in `hooks/`. It also registers one
+command whose script belongs to workflow-engine and not to `hooks/`: `seat-handover notice`,
+after every tool call and at the end of a turn. The command does nothing where
+`~/.local/bin/seat-handover` isn't installed. Every other setting and hook in that file stays.
+Running setup again changes nothing.
+
+`deniedMcpServers` lists the connectors Claude Code blocks. Setup replaces the whole live list
+with the one in `user-settings.json` and prints each entry it takes out, so an entry added only
+to the live file goes at the next run. The Firecrawl entry is there until 19 January 2027; the
+other four stay.
 
 Taking a hook out of `user-settings.json` leaves it in the live `~/.claude/settings.json`, so
 undoing a registration means deleting it there too.

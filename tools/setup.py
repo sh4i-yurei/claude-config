@@ -62,6 +62,12 @@ def read_settings(path):
             file=sys.stderr,
         )
         return None
+    if not isinstance(data.get("deniedMcpServers", []), list):
+        print(
+            f"Refusing to merge into settings whose deniedMcpServers is not a list: {path}",
+            file=sys.stderr,
+        )
+        return None
     return data
 
 
@@ -124,6 +130,7 @@ def merged_settings(current, tracked, home):
             for entry in appended["hooks"]:
                 entry["command"] = shlex.join(words(entry["command"], home))
             hooks[event].append(appended)
+    merged["deniedMcpServers"] = copy.deepcopy(tracked["deniedMcpServers"])
     return merged
 
 
@@ -169,6 +176,10 @@ def main(argv=None):
     tracked = json.loads((root / "user-settings.json").read_text(encoding="utf-8"))
     merged = merged_settings(current, tracked, home)
     write_settings(path, current, merged)
+    for entry in current.get("deniedMcpServers", []):
+        if entry not in tracked["deniedMcpServers"]:
+            text = json.dumps(entry, ensure_ascii=False)
+            print(f"Removed from deniedMcpServers: {text}")
     return 0
 
 
