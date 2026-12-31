@@ -34,7 +34,7 @@ def test_python_workflow_caller():
     job = workflow["jobs"]["python"]
     assert job["uses"] == (
         "sh4i-yurei/ci-workflows/.github/workflows/python.yml@"
-        "abf03158b1efda671529abb6b5b5c6f430d18fc4"
+        "7fc3405fc4a917bfcc75e5715aa3e2415c784230"
     )
     assert job["with"]["caller_workflow"] == ".github/workflows/ci.yml"
     assert job["with"]["caller_job"] == "python"
@@ -50,7 +50,7 @@ def test_python_workflow_caller():
     shell = workflow["jobs"]["shell"]
     assert shell["uses"] == (
         "sh4i-yurei/ci-workflows/.github/workflows/shell.yml@"
-        "45275103d8dc65a8b23ab3d3c6f58235997195b6"
+        "7fc3405fc4a917bfcc75e5715aa3e2415c784230"
     )
     assert shell["with"] == {
         "caller_workflow": ".github/workflows/ci.yml",
@@ -62,7 +62,7 @@ def test_python_workflow_caller():
     javascript = workflow["jobs"]["javascript"]
     assert javascript["uses"] == (
         "sh4i-yurei/ci-workflows/.github/workflows/javascript.yml@"
-        "45275103d8dc65a8b23ab3d3c6f58235997195b6"
+        "7fc3405fc4a917bfcc75e5715aa3e2415c784230"
     )
     assert javascript["with"] == {
         "caller_workflow": ".github/workflows/ci.yml",
