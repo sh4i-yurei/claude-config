@@ -1,5 +1,6 @@
 """The caller workflow and test collection contract."""
 
+import re
 import shutil
 import subprocess
 import sys
@@ -32,10 +33,10 @@ def test_python_workflow_caller():
     assert workflow["permissions"] == {"contents": "read"}
     assert set(workflow["jobs"]) == {"python", "shell", "javascript"}
     job = workflow["jobs"]["python"]
-    assert job["uses"] == (
-        "sh4i-yurei/ci-workflows/.github/workflows/python.yml@"
-        "7fc3405fc4a917bfcc75e5715aa3e2415c784230"
-    )
+    # The commit moves with each update, so only its form is fixed, and all jobs name the same one.
+    prefix, _, commit = job["uses"].partition("@")
+    assert prefix == "sh4i-yurei/ci-workflows/.github/workflows/python.yml"
+    assert re.fullmatch(r"[0-9a-f]{40}", commit)
     assert job["with"]["caller_workflow"] == ".github/workflows/ci.yml"
     assert job["with"]["caller_job"] == "python"
     assert job["with"]["coverage_floor"] == "69"
@@ -49,8 +50,7 @@ def test_python_workflow_caller():
     ) in install.splitlines()
     shell = workflow["jobs"]["shell"]
     assert shell["uses"] == (
-        "sh4i-yurei/ci-workflows/.github/workflows/shell.yml@"
-        "7fc3405fc4a917bfcc75e5715aa3e2415c784230"
+        f"sh4i-yurei/ci-workflows/.github/workflows/shell.yml@{commit}"
     )
     assert shell["with"] == {
         "caller_workflow": ".github/workflows/ci.yml",
@@ -61,8 +61,7 @@ def test_python_workflow_caller():
     }
     javascript = workflow["jobs"]["javascript"]
     assert javascript["uses"] == (
-        "sh4i-yurei/ci-workflows/.github/workflows/javascript.yml@"
-        "7fc3405fc4a917bfcc75e5715aa3e2415c784230"
+        f"sh4i-yurei/ci-workflows/.github/workflows/javascript.yml@{commit}"
     )
     assert javascript["with"] == {
         "caller_workflow": ".github/workflows/ci.yml",
