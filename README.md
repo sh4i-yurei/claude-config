@@ -287,7 +287,7 @@ vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/i
 vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py open issue.toml
 ```
 
-`BOT_GH_TOKEN` is the machine account's token. These commands, `upstream`, `debt` and `ready` need
+`BOT_GH_TOKEN` is the machine account's token. These commands, `upstream` and `ready` need
 it once the repository's board is listed in `[writing] boards`; for any other board it is not used.
 On a listed board the command first checks that the token is set, belongs to the machine account,
 can change the board and can read the repository. If a check fails it writes nothing and exits 2.
@@ -304,7 +304,7 @@ In a public repository, the command also refuses an issue whose title or body na
 covers a vault folder name such as `40_Reference`, `_Templates` or `Second_Brain`, even inside code,
 and an Obsidian `[[note]]` link outside code. The refusal lists what it found and writes nothing.
 Describe the folder or note in words, and put `[[...]]` that is code in a fenced code block. This
-also applies to the issues `debt` opens and to the tracking issue `upstream` opens.
+also applies to the tracking issue `upstream` opens.
 
 The input is TOML. `repo`, `kind` and `title` are required. `kind` is the name of a `.yml` or
 `.yaml` issue form without its extension. `body` is a TOML table keyed by that form's field ids;
@@ -314,6 +314,7 @@ number. `parent` is an issue number, and `blocked_by` is a list of issue numbers
 issue must exist in the same repository. The optional `labels` list accepts global label names
 from `labels.toml`, excluding `type:` and `scope:` labels. The optional `priority` is `P1`, `P2`
 or `P3`, and goes above `[body]`: below it, TOML makes it a body field, which is refused as unknown.
+An issue with the `tech-debt` label must have one.
 These are the only accepted keys. For example:
 
 ```toml
@@ -410,26 +411,6 @@ git config --local core.hooksPath "$HOME/Documents/claude-config/tools/workflow/
 The local name differs from the global Git identity on purpose, because upstream commits carry
 the handle. The hook checks branch pushes and refuses tags and other refs. It runs the live
 checkout's command, so install it only after that checkout contains `check-upstream`.
-
-## Filing a build's review leftovers from its final round
-
-Run these commands in the `dev` shell from the repository root, after a review handoff has one
-review-result `json` block in its Response. The first command shows the planned issue without
-writing to GitHub. The second opens it through the same checks and board steps as `open`.
-
-```bash
-vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py debt review-handoff.md --dry-run
-vault-run --env GH_TOKEN --env BOT_GH_TOKEN -- /usr/bin/python3 tools/workflow/issue.py debt review-handoff.md
-```
-
-Run `debt` on the final review round. The command takes findings marked `non_blocking` whose
-`breaks_test_case` is `none` from every round of that build. It uses the Chore form, the reviewed
-issue's scope label and the `tech-debt` label, then links that issue as its parent and puts the new
-issue in Backlog. It refuses a build when any of its review rounds is already named in one of the
-parent's sub-issues, whether that sub-issue is open or closed. A build with no qualifying findings
-opens nothing. It also refuses a round 0 file or two files with the same round number in one
-build, including names such as `-review-02.md` and `-review-2.md`. Exit 2 means the handoff was
-refused or a GitHub step failed.
 
 ## Checking whether an issue is Ready
 

@@ -35,7 +35,7 @@ specs and research write-ups.
   reported as "cannot verify from the diff", with what the orchestrator should check.
 - **Cite the file and line for every finding.** Severity follows effect on a user or maintainer.
 - **Describe the code.** A finding never refers to Mark, to any agent or AI, or to a vault note,
-  because non-blocking findings are copied into public tech-debt issues (Workflow upkeep decision
+  because a real non-blocking finding becomes a public tech-debt issue (Workflow upkeep decision
   87).
 
 Beyond the handoff's cases, look at whether tests check behaviour through the public interface
