@@ -1147,7 +1147,9 @@ def test_ci_a_closed_log_stream_does_not_stop_a_run(
     assert statuses(github) == [("alpha / one", "Ready")]
 
 
-def test_ci_listening_line_is_flushed_while_service_runs(program, writer):
+def test_ci_listening_line_is_flushed_while_service_runs(
+    program, tmp_path, monkeypatch, signals
+):
     class Buffered:
         def __init__(self):
             self.pending = ""
@@ -1160,10 +1162,42 @@ def test_ci_listening_line_is_flushed_while_service_runs(program, writer):
             self.visible += self.pending
             self.pending = ""
 
+    port = free_port()
+    (tmp_path / "token").write_text(GITHUB)
+    file = tmp_path / "settings.toml"
+    file.write_text(text_of(tmp_path, port=port))
     stream = Buffered()
-    program.log(f"listening on 127.0.0.1:{writer.port}", stream)
-    assert stream.visible == f"listening on 127.0.0.1:{writer.port}\n"
-    assert writer.alive()[0] == 200
+    monkeypatch.setattr(sys, "stdout", stream)
+    service = []
+    in_loop = threading.Event()
+    observed = []
+    real_serve = program.serve
+    real_sleep = time.sleep
+
+    def serve(*args, **kwargs):
+        running, server = real_serve(*args, **kwargs)
+        service.append(running)
+        return running, server
+
+    def sleep(seconds):
+        if threading.current_thread() is threading.main_thread():
+            in_loop.set()
+        real_sleep(min(seconds, 0.01))
+
+    def observe():
+        entered = in_loop.wait(5)
+        if service:
+            observed.append((entered, stream.visible, service[0].stop.is_set()))
+            service[0].stop.set()
+
+    monkeypatch.setattr(program, "serve", serve)
+    monkeypatch.setattr("time.sleep", sleep)
+    observer = threading.Thread(target=observe, daemon=True)
+    observer.start()
+    assert program.main(["--settings", str(file)]) == 0
+    observer.join(5)
+    assert not observer.is_alive()
+    assert observed == [(True, f"listening on 127.0.0.1:{port}\n", False)]
 
 
 def test_ci_main_requires_settings_and_explains_it(program, capsys):
@@ -1235,15 +1269,13 @@ def test_ci_no_first_reading_means_no_run(writer, github):
     assert github.requests == []
 
 
-def test_ci_answer_matches_the_wire_fixture(writer):
+def test_ci_answer_matches_the_wire_fixture(writer, github):
     fixture = Path(__file__).parent / "fixtures/board_reports/answer.json"
-    writer.service.wanted["Zebra"] = {("alpha", "five")}
-    writer.service.failing["Zebra"] = {
-        "alpha / three": (
-            writer.now - timedelta(minutes=15),
-            "it has a row that isn't placed",
-        )
-    }
+    for name in ("five", "three"):
+        github.draft(body(f"alpha / {name}", "Ready"), "Ready", title=f"alpha / {name}")
+    writer.send(held=["Work: alpha / three"])
+    writer.after(minutes=14)
+    writer.send(held=["Work: alpha / three"])
     assert writer.alive() == (200, json.loads(fixture.read_text()))
 
 
