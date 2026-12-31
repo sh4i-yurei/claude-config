@@ -4,11 +4,11 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from board_report import IDENTITY
 from issue import IssueError, add_card, graphql, single_line
 
 STATUSES = ("Backlog", "Ready", "In progress", "Blocked", "Waiting on me", "Done")
 RECORD = "Set by program"
-IDENTITY = re.compile(r"(?:Work: .+ / .+|Row: \S+)")
 VARIABLE = re.compile(r"\$(\w+)")
 
 BOARD = """query($owner: String!, $number: Int!, $after: String) {
@@ -94,6 +94,23 @@ class Change:
     seen_status: str = ""
     batches: list = field(default_factory=list)
 
+    @property
+    def card(self):
+        """The label without the status it asks for."""
+        return self.label.partition(": ")[2]
+
+
+@dataclass
+class Written:
+    """What writing one board did."""
+
+    problems: list
+    plan: "Plan"
+    made: list
+    failed: list
+    untried: list
+    rate_limited: bool
+
 
 def shorten(text, limit):
     return text if len(text) <= limit else text[: limit - 3] + "..."
@@ -140,11 +157,13 @@ def desired_issue(status, asks="", outcome=""):
     return {"status": status, "asks": asks, "outcome": outcome, "title": "", "body": ""}
 
 
-def read_board(owner, number):
+def read_board(owner, number, options):
     items = []
     cursor = None
     while True:
-        data = graphql(BOARD, owner=owner, number=number, after=cursor)["data"]
+        data = graphql(BOARD, **options, owner=owner, number=number, after=cursor)[
+            "data"
+        ]
         board = (data["repositoryOwner"] or {}).get("projectV2")
         if board is None:
             raise BoardError(f"no board {number} of {owner} can be read")
@@ -171,9 +190,9 @@ def problems_with(board):
     return problems
 
 
-def lookup_issue(repository, number):
+def lookup_issue(repository, number, options):
     url = f"https://github.com/{repository}/issues/{number}"
-    found = graphql(ISSUE, url=url)["data"]["resource"]
+    found = graphql(ISSUE, **options, url=url)["data"]["resource"]
     if not found or found.get("number") != number:
         return ""
     return (
@@ -228,7 +247,7 @@ def differences(node, desired):
 
 
 class Plan:
-    def __init__(self, board_name, repositories, bot):
+    def __init__(self, board_name, repositories, bot, options):
         self.repositories = [
             repo for repo, name in repositories.items() if name == board_name
         ]
@@ -237,6 +256,10 @@ class Plan:
         self.left = []
         self.right = 0
         self.duplicates = []
+        self.options = options
+        # What the service reports: (card, reason), and work not yet seen finished.
+        self.problems = []
+        self.unconfirmed = set()
 
     def repository(self, short_name):
         return next(
@@ -263,10 +286,16 @@ class Plan:
                     else:
                         drafts[key] = node
                 else:
-                    self.left.append(
-                        f"{single_line(content['title'])}: its first line doesn't say which work it is"
+                    self.leave(
+                        single_line(content["title"]),
+                        "its first line doesn't say which work it is",
                     )
         return drafts, issues
+
+    def leave(self, name, reason):
+        """Leave a card alone because of a fault."""
+        self.left.append(f"{name}: {reason}")
+        self.problems.append((name, reason))
 
     def compare(self, label, node, desired, split_outcome=False):
         said, operations = differences(node, desired)
@@ -323,7 +352,7 @@ class Plan:
             if key in issues:
                 self.compare(label, issues[key], wanted)
                 return key
-            issue_id = lookup_issue(full, number)
+            issue_id = lookup_issue(full, number, self.options)
             if issue_id:
                 self.create(label, wanted, issue_id)
                 return key
@@ -338,7 +367,7 @@ class Plan:
         return None
 
     def hold(self, name):
-        self.left.append(f"{name}: it has a row that isn't placed")
+        self.leave(name, "it has a row that isn't placed")
 
     def finish_draft(self, key, node, elsewhere, ended):
         if node["isArchived"]:
@@ -358,7 +387,11 @@ class Plan:
         )
         outcome = current(node, "outcome") if known else ""
         if not known and kind == "Work" and not where:
-            end = ended(*name.split(" / ", 1))
+            work = tuple(name.split(" / ", 1))
+            self.unconfirmed.add(work)
+            end = ended(*work)
+            if end is None:
+                return
             if end == "held":
                 self.hold(name)
                 return
@@ -406,8 +439,8 @@ class Plan:
         self.compare(f"{desired['status']}: {short}", node, desired)
 
 
-def make_plan(board_name, repositories, bot, nodes, cards, held, ended):
-    plan = Plan(board_name, repositories, bot)
+def make_plan(board_name, repositories, bot, nodes, cards, held, ended, options):
+    plan = Plan(board_name, repositories, bot, options)
     drafts, issues = plan.collect(nodes)
     elsewhere, used = {}, set()
     for card in cards:
@@ -437,7 +470,8 @@ def make_plan(board_name, repositories, bot, nodes, cards, held, ended):
 
 
 class Writer:
-    def __init__(self, board):
+    def __init__(self, board, gh):
+        self.gh = gh
         fields = {entry["name"]: entry for entry in board["fields"]["nodes"] if entry}
         self.options = {
             option["name"]: option["id"] for option in fields["Status"]["options"]
@@ -459,7 +493,7 @@ class Writer:
 
     def request(self, query, variables):
         self.pace()
-        return graphql(query, **variables)["data"]
+        return graphql(query, **self.gh, **variables)["data"]
 
     def apply(self, change):
         values = {
@@ -478,7 +512,7 @@ class Writer:
         if not change.item_id:
             if change.issue_id:
                 self.pace()
-                values["item"] = add_card(values["board"], values["content"])
+                values["item"] = add_card(values["board"], values["content"], **self.gh)
             else:
                 added = self.request(
                     CREATE_DRAFT,
@@ -487,7 +521,9 @@ class Writer:
                 values["item"] = added["add"]["projectItem"]["id"]
         for batch in change.batches:
             if batch == ["status"] and change.item_id:
-                fresh = graphql(CARD_STATUS, item=change.item_id)["data"]["node"]
+                fresh = graphql(CARD_STATUS, **self.gh, item=change.item_id)["data"][
+                    "node"
+                ]
                 if fresh is None or current(fresh, "status") != change.seen_status:
                     raise MovedDuringWrite
             fields = " ".join(f"{name}: {OPERATIONS[name]}" for name in batch)
@@ -502,9 +538,26 @@ class Writer:
             )
 
 
-def sync(name, address, bot, repositories, cards, held, ended, dry_run):
+def write_board(
+    name,
+    address,
+    bot,
+    repositories,
+    cards,
+    held,
+    ended,
+    dry_run,
+    halted=lambda: False,
+    options=None,
+):
+    """Make one board match the cards and return what was done.
+
+    `ended` says how finished work ended, or None while that isn't known. `halted` is
+    asked before each card. `options` reach every request to GitHub.
+    """
+    options = options or {}
     try:
-        viewer, board, nodes = read_board(address["owner"], address["number"])
+        viewer, board, nodes = read_board(address["owner"], address["number"], options)
         problems = problems_with(board)
         if not dry_run:
             if viewer != bot:
@@ -513,33 +566,45 @@ def sync(name, address, bot, repositories, cards, held, ended, dry_run):
                 problems.append(f"{bot} can't change it")
             if problems:
                 raise BoardError(f"{name} can't be written: {', '.join(problems)}")
-        plan = make_plan(name, repositories, bot, nodes, cards, held, ended)
+        plan = make_plan(
+            name, repositories, bot, nodes, cards, held, ended, options=options
+        )
     except IssueError as error:
         raise BoardError(single_line(str(error))) from error
 
-    made, failed = [], []
-    writer = None if dry_run else Writer(board)
+    made, failed, untried = [], [], []
+    writer = None if dry_run else Writer(board, options)
     rate_limited = False
     for change in plan.changes:
-        line = f"  {change.label}: {', '.join(change.differences)}"
         if dry_run:
-            made.append(line)
-        elif rate_limited:
-            failed.append(f"  {change.label}: not tried")
+            made.append(change)
+        elif rate_limited or halted():
+            untried.append(change)
         else:
             try:
                 writer.apply(change)
             except MovedDuringWrite:
                 plan.left.append(f"{change.label}: moved while it was being written")
             except IssueError as error:
-                failed.append(f"  {change.label}: {single_line(str(error))}")
+                failed.append((change, single_line(str(error))))
                 rate_limited = "rate limit" in str(error).lower()
             else:
-                made.append(line)
+                made.append(change)
+    return Written(problems, plan, made, failed, untried, rate_limited)
+
+
+def sync(name, address, bot, repositories, cards, held, ended, dry_run):
+    written = write_board(name, address, bot, repositories, cards, held, ended, dry_run)
+    plan = written.plan
+    made = [
+        f"  {change.label}: {', '.join(change.differences)}" for change in written.made
+    ]
+    failed = [f"  {change.label}: {reason}" for change, reason in written.failed]
+    failed += [f"  {change.label}: not tried" for change in written.untried]
 
     lines = []
     for heading, entries in (
-        ("Can't be written yet", [f"  {problem}" for problem in problems]),
+        ("Can't be written yet", [f"  {problem}" for problem in written.problems]),
         ("Would change" if dry_run else "Changed", made),
         ("Failed", failed),
         ("Left alone", [f"  {entry}" for entry in plan.left]),

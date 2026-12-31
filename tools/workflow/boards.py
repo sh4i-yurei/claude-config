@@ -10,12 +10,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 import config
+from board_report import STATUSES, WAITING, Card
 
 LIMIT = 5000
 LIST_ROWS = ["rig", "queue", "list", "-A", "--json", "--full", "--limit", str(LIMIT)]
-WAITING = "Waiting on me"
-# Most urgent first.
-STATUSES = (WAITING, "In progress", "Blocked", "Ready")
 STATES = {"blocked": "Blocked", "in-progress": "In progress", "pending": "Ready"}
 # Notices about another row, which has a card of its own.
 NOTICE_TAGS = {"parked-owner-escalation", "stuck-sweep-finding"}
@@ -79,28 +77,6 @@ class Row:
             or "-test-" in self.destination.partition("@")[2]
             or (self.source == "daemon@kernel" and not self.for_a_person)
         )
-
-
-@dataclass(frozen=True)
-class Card:
-    status: str
-    project: str
-    item: str
-    name: str
-    kind: str
-    detail: str
-    summary: str
-    asks: tuple
-    board: str
-    due: bool
-    issue: tuple | None = None
-
-    @property
-    def order(self):
-        return STATUSES.index(self.status), self.project, self.item
-
-    def line(self, name):
-        return f"  {self.status}: {name}{self.detail}: {self.summary}"
 
 
 def one_line(text):

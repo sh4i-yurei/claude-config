@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "reading": {
+    "read_at": "2026-12-30T12:00:00+00:00",
+    "cards": [
+      {
+        "status": "Waiting on me", "project": "alpha", "item": "one", "name": "alpha / one", "kind": "draft",
+        "detail": "", "summary": "Pick a colour", "asks": ["Red or blue?"], "board": "Zebra", "due": true, "issue": null
+      },
+      {
+        "status": "In progress", "project": "alpha", "item": "two", "name": "alpha / two", "kind": "engine#7",
+        "detail": "", "summary": "Paint it", "asks": [], "board": "Zebra", "due": true, "issue": ["engine", 7]
+      },
+      {
+        "status": "Waiting on me", "project": "", "item": "q9", "name": "q9", "kind": "draft",
+        "detail": ", no project tag", "summary": "Whose is this?", "asks": ["Whose is this?"], "board": "Zebra",
+        "due": true, "issue": null
+      }
+    ],
+    "held": ["Work: alpha / three", "engine#8"],
+    "endings": [{"project": "alpha", "item": "four", "ended": "dropped"}]
+  }
+}
