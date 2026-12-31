@@ -581,7 +581,7 @@ def test_03_an_archived_card_drops_out_of_the_answer(writer, github):
     assert (moves(writer), again(writer)) == ([], False)
 
 
-def test_12_moves_are_listed_by_board_and_then_by_card(writer, github):
+def test_12_the_moves_of_a_board_are_listed_in_card_order(writer, github):
     writer.start(boards=ZEBRA + APPLE)
     second = card("two", status="In progress")
     other = card("three", status="In progress", board="Apple")
@@ -630,3 +630,19 @@ def test_10_an_empty_place_in_the_history_is_passed_over(writer, github):
     assert moves(writer) == []
     writer.send(ON_ISSUE)
     assert github.records() == [("In progress", "In progress")]
+
+
+def test_03_a_moved_card_is_named_by_what_it_says_now(writer, github):
+    github.issue(ISSUE)
+    moved(writer, github, cards=(ON_ISSUE,))
+    sure(writer, ON_ISSUE)
+    renamed = card("two", status="In progress", issue=["engine", 7], kind="engine#7")
+    sure(writer, renamed)
+    assert [each["card"] for each in moves(writer)] == ["alpha / two (engine#7)"]
+
+
+def test_01_a_work_name_with_a_colon_in_it_is_named_whole(writer, github):
+    works = card("one: two", status="In progress")
+    moved(writer, github, cards=(works,))
+    sure(writer, works)
+    assert [each["card"] for each in moves(writer)] == ["alpha / one: two (draft)"]

@@ -830,12 +830,6 @@
   reason: It renames the type given to content that can't be read, which only has to differ from Issue and DraftIssue.
 - mutant: tools.workflow.board_write.xǁPlanǁcollect__mutmut_20
   reason: It renames the type given to content that can't be read, which only has to differ from Issue and DraftIssue.
-- mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_74
-  reason: It changes the draft id used when the content has none. Only the text update sends it, and only drafts, which have ids, get a text update.
-- mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_76
-  reason: It changes the draft id used when the content has none. Only the text update sends it, and only drafts, which have ids, get a text update.
-- mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_82
-  reason: It changes the draft id used when the content has none. Only the text update sends it, and only drafts, which have ids, get a text update.
 - mutant: tools.workflow.board_write.xǁPlanǁactive__mutmut_1
   reason: The value is only tested for truth, and None is false like the empty string.
 - mutant: tools.workflow.board_write.xǁPlanǁidle_issue__mutmut_44
@@ -870,26 +864,20 @@
   reason: A repository name is owner/name with one slash, so every split variant gives the same two parts.
 - mutant: tools.workflow.issue.x_upstream_data__mutmut_307
   reason: The flag is only tested for truth, and None is false like False.
-- mutant: tools.workflow.board_write.x_write_board__mutmut_55
-  reason: The value is only tested for truth, and None is false like False.
 - mutant: tools.workflow.board_write.xǁWriterǁ__init____mutmut_53
   reason: The value is only tested for truth, and None is false like False.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_7
   reason: The value is only tested for truth, and None is false like False.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_12
-  reason: The value is only tested for truth, and None is false like False.
+  reason: The value is only tested for truth before the first run sets it, and an empty string is false like None.
 - mutant: tools.workflow.boards_serve.xǁServiceǁdue__mutmut_18
-  reason: The value is only tested for truth, and None is false like False.
-- mutant: tools.workflow.boards_serve.xǁServiceǁrun__mutmut_21
   reason: The value is only tested for truth, and None is false like False.
 - mutant: tools.workflow.boards_serve.xǁServiceǁstep__mutmut_3
   reason: The value is only tested for truth, and None is false like False.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_9
-  reason: The value is only tested for truth, and an empty string is false like None.
+  reason: It is only read once there is a reading, and the first reading sets it.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_11
-  reason: The value is only tested for truth, and an empty string is false like None.
-- mutant: tools.workflow.board_write.x_make_plan__mutmut_50
-  reason: A repository name is owner/name with one slash, so splitting at the first or the last slash gives the same parts.
+  reason: It is only read in a run, and no run is due before a report has set it.
 - mutant: tools.workflow.boards_serve.x_is_repositories__mutmut_14
   reason: A repository name is owner/name with one slash, so splitting at the first or the last slash gives the same parts.
 - mutant: tools.workflow.boards_serve.xǁServiceǁmisplaced__mutmut_3
@@ -962,5 +950,27 @@
   reason: It is only read once there is a reading, and a report sets it before that.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_8
   reason: Without a reading no run is due, and the first reading sets it to the same value.
-- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_13
+- mutant: tools.workflow.board_write.x_make_plan__mutmut_54
+  reason: A repository name is owner/name with one slash, so splitting at the first or the last slash gives the same parts.
+- mutant: tools.workflow.board_write.x_move_of__mutmut_10
+  reason: The value is only tested for truth, and None is false like the empty string.
+- mutant: tools.workflow.board_write.x_write_board__mutmut_62
+  reason: The value is only tested for truth, and None is false like False.
+- mutant: tools.workflow.boards_serve.xǁServiceǁrun__mutmut_29
+  reason: The value is only tested for truth, and None is false like False.
+- mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_89
+  reason: It changes the draft id used when the content has none. Only the text update sends it, and only drafts, which have ids, get a text update.
+- mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_91
+  reason: It changes the draft id used when the content has none. Only the text update sends it, and only drafts, which have ids, get a text update.
+- mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_97
+  reason: It changes the draft id used when the content has none. Only the text update sends it, and only drafts, which have ids, get a text update.
+- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_14
+  reason: The value is only tested for truth, and an empty string is false like None.
+- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_10
   reason: Every run sets it before anything reads it.
+- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_15
+  reason: Every run sets it before anything reads it.
+- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_16
+  reason: Every run sets it before anything reads it.
+- mutant: tools.workflow.boards_serve.xǁServiceǁjudge_moves__mutmut_11
+  reason: The next run that sees the move sets it again, and nothing reads it before that.

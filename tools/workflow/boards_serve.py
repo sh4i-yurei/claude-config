@@ -157,7 +157,6 @@ class Sighting:
 
     move: board_write.Move
     seen: datetime
-    sure: bool = False
     # Whether it is a request (True), is to be put back (False) or isn't decided.
     request: bool | None = None
     # When its history first couldn't be read.
@@ -431,11 +430,11 @@ class Service:
             if old is None:
                 sightings[move.name] = Sighting(move, written.read_at)
                 continue
-            sure = old.sure or (
+            sure = (
                 written.read_at - old.seen >= SURE
                 and self.used - old.seen >= REPORT_TIME
             )
-            sighting = replace(old, move=move, sure=sure)
+            sighting = replace(old, move=move)
             if sure and sighting.request is None:
                 if not move.issue_url:
                     sighting = replace(sighting, request=True)
