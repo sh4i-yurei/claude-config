@@ -590,3 +590,22 @@ def test_card_writes_finds_both_mutations_and_nothing_else():
     expected = [("add", "B", "I"), ("set", "B", "C", "F", "O")]
     assert card_writes([*others, add, *others, move]) == expected
     assert card_writes([{"args": add, "input": ""}]) == expected[:1]
+
+
+def test_the_machine_account_login_comes_from_workflow_toml(tool, monkeypatch):
+    monkeypatch.setattr(packaged_config, "DIRECTORY", tool.workflow)
+    assert packaged_config.load_bot() == "sh4iyureibot-cpu"
+
+
+@pytest.mark.parametrize("bot", ["", '[bot]\nlogin = ""\n', "[bot]\nlogin = 3\n"])
+def test_a_missing_machine_account_login_is_refused(tool, monkeypatch, bot):
+    path = tool.workflow / "workflow.toml"
+    old = path.read_text()
+    assert old.count('[bot]\nlogin = "sh4iyureibot-cpu"\n') == 1
+    path.write_text(old.replace('[bot]\nlogin = "sh4iyureibot-cpu"\n', bot))
+    monkeypatch.setattr(packaged_config, "DIRECTORY", tool.workflow)
+    with pytest.raises(
+        packaged_config.ConfigError,
+        match=r"^workflow\.toml: \[bot\] login must be a non-empty string$",
+    ):
+        packaged_config.load_bot()
