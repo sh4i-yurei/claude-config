@@ -118,7 +118,7 @@ def test_live_fixture_merge_and_layout(tmp_path, capsys):
     assert backup.read_bytes() == old_bytes
     assert stat.S_IMODE(settings(home).stat().st_mode) == 0o644
     merged = json.loads(settings(home).read_text())
-    assert list(merged) == list(original)
+    assert list(merged) == [*original, "deniedMcpServers"]
     for key in ("env", "permissions", "statusLine", "theme"):
         assert merged[key] == original[key]
     assert '"theme": "café"' in settings(home).read_text()
@@ -247,7 +247,7 @@ def test_attribution_replaced_and_missing_keys_appended(tmp_path, capsys):
     )
     run(home, capsys)
     result = json.loads(path.read_text())
-    assert list(result) == ["env", "attribution", "hooks"]
+    assert list(result) == ["env", "attribution", "hooks", "deniedMcpServers"]
     assert result["attribution"] == tracked(home)["attribution"]
     assert result["hooks"] == tracked(home)["hooks"]
 
@@ -624,7 +624,7 @@ def notice_env(home):
 def setup_script(home):
     return subprocess.run(
         ["bash", str(ROOT / "setup.sh"), "--home", str(home)],
-        env=notice_env(home),
+        env=subprocess_env(home.parent, home),
         capture_output=True,
         text=True,
         check=True,
@@ -709,3 +709,150 @@ def test_notice_tool_gets_the_event_and_its_answer_is_passed_on(set_up_home, eve
     result = run_notice(set_up_home, event, '#!/bin/sh\nprintf "%s|" "$@"\ncat\n')
     assert result.returncode == 0
     assert result.stdout == "notice|" + json.dumps({"hook_event_name": event})
+
+
+def denied(home):
+    return tracked(home)["deniedMcpServers"]
+
+
+def write_live(home, data):
+    path = settings(home)
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def test_tracked_denied_servers():
+    data = json.loads((ROOT / "user-settings.json").read_text())
+    assert list(data) == ["attribution", "hooks", "deniedMcpServers"]
+    assert data["deniedMcpServers"] == [
+        {"serverUrl": "https://gmailmcp.googleapis.com/*"},
+        {"serverUrl": "https://calendarmcp.googleapis.com/*"},
+        {"serverUrl": "https://drivemcp.googleapis.com/*"},
+        {"serverUrl": "https://mcp.indeed.com/*"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("original", "keys"),
+    [
+        ({"env": {"A": "1"}}, ["env", "attribution", "hooks", "deniedMcpServers"]),
+        ({"hooks": {}}, ["hooks", "attribution", "deniedMcpServers"]),
+        ({"deniedMcpServers": []}, ["deniedMcpServers", "attribution", "hooks"]),
+    ],
+)
+def test_denied_servers_key_order(tmp_path, capsys, original, keys):
+    home = tmp_path / "order"
+    path = write_live(home, original)
+    run(home, capsys)
+    result = json.loads(path.read_text())
+    assert list(result) == keys
+    assert result["deniedMcpServers"] == denied(home)
+
+
+def test_matching_denied_servers_are_left_alone(tmp_path, capsys):
+    home = tmp_path / "same"
+    path = write_live(home, {**tracked(home), "model": "x"})
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
+    assert run(home, capsys) == expected_links(home) + [
+        f"OK: {path} already holds the tracked settings"
+    ]
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+    assert not list(path.parent.glob("*.bak-*"))
+
+
+def test_removed_denied_servers_are_reported(tmp_path, capsys):
+    home = tmp_path / "removed"
+    live_list = [
+        {"serverName": "café tools"},
+        denied(home)[1],
+        {"serverUrl": "https://old.example/*"},
+        denied(home)[0],
+    ]
+    path = write_live(
+        home, {"permissions": {"deny": ["a"]}, "deniedMcpServers": live_list}
+    )
+    old_bytes = path.read_bytes()
+    lines = run(home, capsys)
+    assert lines[:4] == expected_links(home)
+    assert re.fullmatch(re.escape(f"Backup: {path}") + STAMP, lines[4])
+    assert lines[5:] == [
+        f"Updated: {path}",
+        'Removed from deniedMcpServers: {"serverName": "café tools"}',
+        'Removed from deniedMcpServers: {"serverUrl": "https://old.example/*"}',
+    ]
+    result = json.loads(path.read_text(encoding="utf-8"))
+    assert result["deniedMcpServers"] == denied(home)
+    assert result["permissions"] == {"deny": ["a"]}
+    assert Path(lines[4].removeprefix("Backup: ")).read_bytes() == old_bytes
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
+    assert run(home, capsys) == expected_links(home, "OK") + [
+        f"OK: {path} already holds the tracked settings"
+    ]
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+@pytest.mark.parametrize(
+    "value", [{}, "https://mcp.indeed.com/*", None], ids=["object", "string", "null"]
+)
+def test_denied_servers_that_are_not_a_list_are_refused(tmp_path, capsys, value):
+    home = tmp_path / "refused"
+    path = write_live(home, {"deniedMcpServers": value})
+    old_bytes = path.read_bytes()
+    assert setup.main(["--home", str(home)]) == 1
+    result = capsys.readouterr()
+    assert result.out == ""
+    assert result.err == (
+        "Refusing to merge into settings whose deniedMcpServers is not a list: "
+        f"{path}\n"
+    )
+    assert path.read_bytes() == old_bytes
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_reordered_and_repeated_denied_servers_are_not_removals(tmp_path, capsys):
+    home = tmp_path / "reordered"
+    live_list = [*reversed(denied(home)), denied(home)[0]]
+    path = write_live(home, {"deniedMcpServers": live_list})
+    lines = run(home, capsys)
+    assert json.loads(path.read_text())["deniedMcpServers"] == denied(home)
+    assert not [line for line in lines if line.startswith("Removed")]
+
+
+def test_a_removed_entry_listed_twice_is_reported_twice(tmp_path, capsys):
+    home = tmp_path / "twice"
+    entry = {"serverUrl": "https://old.example/*"}
+    write_live(home, {"deniedMcpServers": [entry, entry]})
+    lines = run(home, capsys)
+    assert [line for line in lines if line.startswith("Removed")] == [
+        'Removed from deniedMcpServers: {"serverUrl": "https://old.example/*"}'
+    ] * 2
+
+
+def test_a_change_to_the_hooks_alone_is_written(tmp_path, capsys):
+    home = tmp_path / "hooks-only"
+    path = write_live(
+        home,
+        {
+            "attribution": tracked(home)["attribution"],
+            "hooks": {},
+            "deniedMcpServers": denied(home),
+        },
+    )
+    assert run(home, capsys)[-1] == f"Updated: {path}"
+    assert json.loads(path.read_text())["hooks"] == tracked(home)["hooks"]
+
+
+def test_documentation_names_the_denied_servers_list():
+    readme = (ROOT / "README.md").read_text()
+    section = readme.split("\n## Setting up a machine\n")[1].split("\n## ")[0]
+    rows = [
+        line
+        for line in (ROOT / "ARCHITECTURE.md").read_text().splitlines()
+        if line.startswith("| `setup.sh`")
+    ]
+    assert len(rows) == 1
+    for text in (" ".join(section.split()), " ".join(rows[0].split())):
+        assert "deniedMcpServers" in text
+        assert "owning only the attribution" not in text
+        assert "own only attribution" not in text
