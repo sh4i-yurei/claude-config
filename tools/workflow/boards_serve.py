@@ -11,7 +11,7 @@ import signal
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,6 +32,10 @@ LIMIT_PAUSE = timedelta(seconds=60)
 QUIET = timedelta(minutes=10)
 OLD = timedelta(minutes=20)
 LASTING = timedelta(minutes=15)
+# A move is sure once it has stayed this long, and a reading has arrived that was made
+# after it was first seen. A report takes far less than REPORT_TIME to arrive.
+SURE = timedelta(seconds=60)
+REPORT_TIME = timedelta(seconds=10)
 GH_SECONDS = 20
 STOP_SECONDS = 25
 TICK_SECONDS = 0.1
@@ -147,6 +151,18 @@ def load_settings(path):
     return Settings(**{**data, "boards": tuple(boards)})
 
 
+@dataclass(frozen=True)
+class Sighting:
+    """A move that the runs have seen, and what is known about it."""
+
+    move: board_write.Move
+    seen: datetime
+    # Whether it is a request (True), is to be put back (False) or isn't decided.
+    request: bool | None = None
+    # When its history first couldn't be read.
+    failed: datetime | None = None
+
+
 def log(line, stream=None):
     """Write one line; a log that can't be written stops nothing."""
     line = "".join(each if each.isprintable() else "?" for each in line)
@@ -177,6 +193,10 @@ class Service:
         self.reading = None
         self.reported = None
         self.fresh = False
+        # When the held reading arrived, and when the one of this run did.
+        self.arrived = None
+        self.used = None
+        self.filed = frozenset()
         self.begun = None
         # A card made just before a restart may not be listed yet.
         self.ended = now()
@@ -185,18 +205,21 @@ class Service:
         # For each board: card -> (since, reason), and the work whose ending it wants.
         self.failing = {}
         self.wanted = {}
+        # For each board: a move's name -> its Sighting.
+        self.moves = {}
         # Cards the settings leave out: (board, card) -> (since, reason).
         self.lost = {}
 
     def take(self, body):
         """Use one report and return the status and the answer."""
         try:
-            reading = board_report.parse(body)
+            report = board_report.parse(body)
         except board_report.OtherVersion:
             return 409, {"error": "protocol", "wants": board_report.VERSION}
         except board_report.ReportError as error:
             return 400, {"error": str(error)}
         now = self.now()
+        reading = report.reading
         with self.lock:
             if reading:
                 if reading.read_at - now > AHEAD:
@@ -205,7 +228,9 @@ class Service:
                     return 409, {"error": "older"}
                 if not self.reading or reading.read_at > self.reading.read_at:
                     self.reading = reading
+                    self.arrived = now
                     self.fresh = True
+            self.filed = report.moves_filed
             self.reported = now
             return 200, self.answer(now)
 
@@ -217,6 +242,23 @@ class Service:
         }
         known.update(self.lost)
         wanted = set().union(*self.wanted.values())
+        sightings = [
+            (board, sighting)
+            for board, named in self.moves.items()
+            for sighting in named.values()
+        ]
+        moves = [
+            {
+                "name": sighting.move.name,
+                "board": board,
+                "card": sighting.move.card,
+                "from": sighting.move.source,
+                "to": sighting.move.target,
+                "at": sighting.move.at,
+            }
+            for board, sighting in sightings
+            if sighting.request
+        ]
         return {
             "version": board_report.VERSION,
             "endings_wanted": [
@@ -227,6 +269,11 @@ class Service:
                 for (board, card), (since, reason) in sorted(known.items())
                 if now - since >= LASTING
             ],
+            "moves": sorted(moves, key=lambda move: (move["board"], move["card"])),
+            # No reading has arrived that could have been made after the first sighting.
+            "read_again": any(
+                self.arrived - sighting.seen < REPORT_TIME for _, sighting in sightings
+            ),
         }
 
     def too_old(self, reading):
@@ -248,6 +295,7 @@ class Service:
                 return None
             self.fresh = False
             self.begun = now
+            self.used = self.arrived
             return reading
 
     def step(self):
@@ -311,6 +359,13 @@ class Service:
         for board in self.settings.boards:
             if self.halted(reading):
                 return
+            with self.lock:
+                filed = self.filed
+            machine = {
+                name
+                for name, sighting in self.moves.get(board.name, {}).items()
+                if sighting.request is False
+            }
             try:
                 if unusable:
                     raise unusable
@@ -325,6 +380,8 @@ class Service:
                     dry_run=False,
                     halted=lambda: self.halted(reading),
                     options=options,
+                    undo=filed | machine,
+                    clock=self.now,
                 )
             except board_write.BoardError as error:
                 self.board_failed(board.name, str(error))
@@ -334,6 +391,7 @@ class Service:
             else:
                 self.board_written(board.name, written)
                 self.limited = written.rate_limited
+                self.judge_moves(board, written, reading, options)
             if self.limited:
                 return
 
@@ -362,6 +420,50 @@ class Service:
                     reasons[change.card] = before[change.card][1]
             self.failing[name] = aged(before, reasons, self.now())
             self.wanted[name] = written.plan.unconfirmed
+
+    def judge_moves(self, board, written, reading, options):
+        """Keep the sightings of this board's moves, and decide those that are sure."""
+        before = self.moves.get(board.name, {})
+        sightings = {}
+        for move in written.plan.moves:
+            old = before.get(move.name)
+            if old is None:
+                sightings[move.name] = Sighting(move, written.read_at)
+                continue
+            sure = (
+                written.read_at - old.seen >= SURE
+                and self.used - old.seen >= REPORT_TIME
+            )
+            sighting = replace(old, move=move)
+            if sure and sighting.request is None:
+                if not move.issue_url:
+                    sighting = replace(sighting, request=True)
+                else:
+                    sighting = self.ask_who_moved(board, sighting, reading, options)
+            sightings[move.name] = sighting
+        with self.lock:
+            self.moves[board.name] = sightings
+
+    def ask_who_moved(self, board, sighting, reading, options):
+        """Read an issue's history once, unless GitHub has to be left alone."""
+        if self.limited or self.halted(reading):
+            return sighting
+        try:
+            another = board_write.moved_by_another(sighting.move, board.owner, options)
+        except Exception as error:  # noqa: BLE001 - no history ends a run
+            said = str(error)
+            if not isinstance(error, board_write.IssueError):
+                said = type(error).__name__
+            log(
+                f"{board.name}: {sighting.move.card}: its history can't be read: "
+                f"{single_line(said)}"
+            )
+            self.limited = "rate limit" in said.lower()
+            failed = sighting.failed or self.now()
+            # A request too many is better than a card that stays wrong for good.
+            given_up = self.now() - failed >= LASTING
+            return replace(sighting, failed=failed, request=given_up or None)
+        return replace(sighting, request=not another)
 
     def work(self):
         while not self.stop.wait(TICK_SECONDS):

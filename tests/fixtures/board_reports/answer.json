@@ -1,5 +1,7 @@
 {
   "version": 1,
   "endings_wanted": [{"project": "alpha", "item": "five"}],
-  "problems": [{"board": "Zebra", "card": "alpha / three", "reason": "it has a row that isn't placed"}]
+  "problems": [{"board": "Zebra", "card": "alpha / three", "reason": "it has a row that isn't placed"}],
+  "moves": [],
+  "read_again": false
 }

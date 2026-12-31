@@ -1,8 +1,10 @@
 """Reconcile one GitHub project board with cards derived from the queue."""
 
+import hashlib
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from board_report import IDENTITY
 from issue import IssueError, add_card, graphql, single_line
@@ -25,7 +27,7 @@ BOARD = """query($owner: String!, $number: Int!, $after: String) {
     nodes {
      id isArchived createdAt
      status: fieldValueByName(name: "Status") {
-      ... on ProjectV2ItemFieldSingleSelectValue { name }
+      ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt }
      }
      asks: fieldValueByName(name: "Asks") {
       ... on ProjectV2ItemFieldTextValue { text }
@@ -51,6 +53,16 @@ BOARD = """query($owner: String!, $number: Int!, $after: String) {
 }"""
 ISSUE = """query($url: URI!) { resource(url: $url) {
  ... on Issue { id number repository { nameWithOwner } }
+} }"""
+# The last hundred status changes; GitHub keeps one history for all of an issue's boards.
+HISTORY = """query($url: URI!) { resource(url: $url) {
+ ... on Issue {
+  timelineItems(last: 100, itemTypes: [PROJECT_V2_ITEM_STATUS_CHANGED_EVENT]) {
+   nodes { ... on ProjectV2ItemStatusChangedEvent {
+    actor { login } createdAt status project { id }
+   } }
+  }
+ }
 } }"""
 CARD_STATUS = """query($item: ID!) { node(id: $item) {
  ... on ProjectV2Item { status: fieldValueByName(name: "Status") {
@@ -100,6 +112,21 @@ class Change:
         return self.label.partition(": ")[2]
 
 
+@dataclass(frozen=True)
+class Move:
+    """A card that somebody moved by hand, as one run saw it."""
+
+    name: str
+    card: str
+    # Where the program last put the card or meant to, and where it is.
+    source: str
+    target: str
+    at: str
+    board_id: str
+    # Empty for a draft, which has no history.
+    issue_url: str
+
+
 @dataclass
 class Written:
     """What writing one board did."""
@@ -110,6 +137,8 @@ class Written:
     failed: list
     untried: list
     rate_limited: bool
+    # When the board had been read, by the caller's clock.
+    read_at: datetime | None = None
 
 
 def shorten(text, limit):
@@ -221,6 +250,46 @@ def moved_by_hand(node, wanted):
     return column not in (previous, latest)
 
 
+def move_of(node, label, board_id):
+    """Describe a moved card. Its name stays the same until it is moved again."""
+    at = node["status"]["updatedAt"]
+    content = node["content"]
+    url = ""
+    if content["__typename"] == "Issue":
+        repository = content["repository"]["nameWithOwner"]
+        url = f"https://github.com/{repository}/issues/{content['number']}"
+    return Move(
+        name=hashlib.sha256(f"{node['id']} {at}".encode()).hexdigest()[:16],
+        card=label.partition(": ")[2],
+        source=current(node, "record").rpartition(" > ")[2],
+        target=current(node, "status"),
+        at=at,
+        board_id=board_id,
+        issue_url=url,
+    )
+
+
+def moved_by_another(move, owner, options):
+    """Say whether GitHub shows that another account than the owner made this move."""
+    found = graphql(HISTORY, **options, url=move.issue_url)["data"]["resource"]
+    nodes = ((found or {}).get("timelineItems") or {}).get("nodes") or []
+    events = [
+        event
+        for event in nodes
+        if event and (event["project"] or {}).get("id") == move.board_id
+    ]
+    if not events:
+        return False
+    last = events[-1]
+    login = (last["actor"] or {}).get("login")
+    return (
+        last["status"] == move.target
+        and datetime.fromisoformat(last["createdAt"]) >= datetime.fromisoformat(move.at)
+        and login is not None
+        and login.lower() != owner.lower()
+    )
+
+
 def differences(node, desired):
     said, operations = [], []
     if node["isArchived"]:
@@ -247,7 +316,7 @@ def differences(node, desired):
 
 
 class Plan:
-    def __init__(self, board_name, repositories, bot, options):
+    def __init__(self, board_name, repositories, bot, options, board_id, undo):
         self.repositories = [
             repo for repo, name in repositories.items() if name == board_name
         ]
@@ -257,6 +326,10 @@ class Plan:
         self.right = 0
         self.duplicates = []
         self.options = options
+        self.board_id = board_id
+        # The names of the moves to put back.
+        self.undo = undo
+        self.moves = []
         # What the service reports: (card, reason), and work not yet seen finished.
         self.problems = []
         self.unconfirmed = set()
@@ -301,6 +374,11 @@ class Plan:
         said, operations = differences(node, desired)
         actual = current(node, "status")
         moved = moved_by_hand(node, desired["status"])
+        # An archived card drops out: it comes back first, and is judged after that.
+        if moved and not node["isArchived"]:
+            move = move_of(node, label, self.board_id)
+            self.moves.append(move)
+            moved = move.name not in self.undo
         if moved:
             said = [part for part in said if part != f"was {actual}"]
             self.left.append(f"{label}: moved by hand to {actual}")
@@ -439,8 +517,10 @@ class Plan:
         self.compare(f"{desired['status']}: {short}", node, desired)
 
 
-def make_plan(board_name, repositories, bot, nodes, cards, held, ended, options):
-    plan = Plan(board_name, repositories, bot, options)
+def make_plan(
+    board_name, repositories, bot, nodes, cards, held, ended, options, board_id, undo
+):
+    plan = Plan(board_name, repositories, bot, options, board_id, undo)
     drafts, issues = plan.collect(nodes)
     elsewhere, used = {}, set()
     for card in cards:
@@ -549,15 +629,20 @@ def write_board(
     dry_run,
     halted=lambda: False,
     options=None,
+    undo=frozenset(),
+    clock=lambda: None,
 ):
     """Make one board match the cards and return what was done.
 
     `ended` says how finished work ended, or None while that isn't known. `halted` is
-    asked before each card. `options` reach every request to GitHub.
+    asked before each card. `options` reach every request to GitHub. A card moved by
+    hand stays where it is unless `undo` has its move's name. `clock` gives the time
+    that the board was read at.
     """
     options = options or {}
     try:
         viewer, board, nodes = read_board(address["owner"], address["number"], options)
+        read_at = clock()
         problems = problems_with(board)
         if not dry_run:
             if viewer != bot:
@@ -567,7 +652,16 @@ def write_board(
             if problems:
                 raise BoardError(f"{name} can't be written: {', '.join(problems)}")
         plan = make_plan(
-            name, repositories, bot, nodes, cards, held, ended, options=options
+            name,
+            repositories,
+            bot,
+            nodes,
+            cards,
+            held,
+            ended,
+            options=options,
+            board_id=board["id"],
+            undo=undo,
         )
     except IssueError as error:
         raise BoardError(single_line(str(error))) from error
@@ -590,7 +684,7 @@ def write_board(
                 rate_limited = "rate limit" in str(error).lower()
             else:
                 made.append(change)
-    return Written(problems, plan, made, failed, untried, rate_limited)
+    return Written(problems, plan, made, failed, untried, rate_limited, read_at)
 
 
 def sync(name, address, bot, repositories, cards, held, ended, dry_run):

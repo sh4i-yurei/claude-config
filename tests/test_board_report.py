@@ -33,7 +33,10 @@ def changed(path, value):
 
 
 def test_01_the_example_is_read_whole(reports):
-    reading = reports.parse((FOLDER / "report.json").read_bytes())
+    report = reports.parse((FOLDER / "report.json").read_bytes())
+    reading = report.reading
+
+    assert report.moves_filed == {"5f0c6a1d9e3b7c24"}
 
     assert reading.read_at == datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
     assert [card.name for card in reading.cards] == ["alpha / one", "alpha / two", "q9"]
@@ -56,7 +59,8 @@ def test_01_the_example_is_read_whole(reports):
 
 
 def test_01_a_report_without_a_reading_only_says_the_sender_is_there(reports):
-    assert reports.parse((FOLDER / "alive.json").read_bytes()) is None
+    report = reports.parse((FOLDER / "alive.json").read_bytes())
+    assert (report.reading, report.moves_filed) == (None, frozenset())
 
 
 CARD = ("reading", "cards", 1)
@@ -69,6 +73,9 @@ CARD = ("reading", "cards", 1)
         (("reading",), [], "reading"),
         (("version",), ..., "version"),
         (("extra",), 1, "extra"),
+        (("moves_filed",), ..., "moves_filed"),
+        (("moves_filed",), "5f0c", "moves_filed"),
+        (("moves_filed", 0), 5, "moves_filed[0]"),
         (("reading", "read_at"), ..., "reading.read_at"),
         (("reading", "read_at"), 5, "reading.read_at"),
         (("reading", "read_at"), "soon", "reading.read_at"),
@@ -135,5 +142,5 @@ def test_02_an_issue_repository_with_nul_names_the_issue_field(reports):
 
 
 def test_02_issue_number_one_is_accepted(reports):
-    reading = reports.parse(changed((*CARD, "issue"), ["engine", 1]))
+    reading = reports.parse(changed((*CARD, "issue"), ["engine", 1])).reading
     assert reading.cards[1].issue == ("engine", 1)

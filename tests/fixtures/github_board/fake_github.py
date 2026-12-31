@@ -17,6 +17,7 @@ SCHEMA = build_schema(
     enum ProjectV2ItemArchivedState { ARCHIVED NOT_ARCHIVED }
     enum ProjectV2FieldType { TITLE TEXT SINGLE_SELECT }
     enum IssueState { OPEN CLOSED }
+    enum IssueTimelineItemsItemType { LABELED_EVENT PROJECT_V2_ITEM_STATUS_CHANGED_EVENT }
     enum IssueStateReason { REOPENED NOT_PLANNED COMPLETED DUPLICATE }
     interface Actor { login: String! }
     type User implements Actor & ProjectV2Owner { login: String! projectV2(number: Int!): ProjectV2 }
@@ -47,7 +48,13 @@ SCHEMA = build_schema(
         archivedStates: [ProjectV2ItemArchivedState] = [ARCHIVED, NOT_ARCHIVED]
       ): ItemConnection!
     }
-    type ProjectV2ItemFieldSingleSelectValue { name: String }
+    type ProjectV2ItemFieldSingleSelectValue { name: String updatedAt: DateTime! }
+    type ProjectV2ItemStatusChangedEvent {
+      actor: Actor createdAt: DateTime! previousStatus: String! status: String! project: ProjectV2
+    }
+    type LabeledEvent { createdAt: DateTime! }
+    union IssueTimelineItems = LabeledEvent | ProjectV2ItemStatusChangedEvent
+    type IssueTimelineItemsConnection { nodes: [IssueTimelineItems] }
     type ProjectV2ItemFieldTextValue { text: String }
     union ProjectV2ItemFieldValue =
       ProjectV2ItemFieldSingleSelectValue | ProjectV2ItemFieldTextValue
@@ -56,6 +63,9 @@ SCHEMA = build_schema(
     type Issue implements UniformResourceLocatable {
       id: ID! url: URI! number: Int! state: IssueState! repository: Repository!
       stateReason(enableDuplicate: Boolean = false): IssueStateReason
+      timelineItems(
+        first: Int, last: Int, itemTypes: [IssueTimelineItemsItemType!]
+      ): IssueTimelineItemsConnection!
     }
     type PullRequest implements UniformResourceLocatable {
       id: ID! url: URI! number: Int! repository: Repository!
@@ -117,6 +127,7 @@ class FakeGitHub:
         self.refuse = {}
         self.before_read = {}
         self.built_in_status = None
+        self.ticks = itertools.count(1)
 
     # What a test puts on the board, and what it reads back.
 
@@ -144,6 +155,10 @@ class FakeGitHub:
                 "COMPLETED" if reason == "DUPLICATE" and not enableDuplicate else reason
             ),
             "repository": {"nameWithOwner": repository},
+            "history": [],
+        }
+        self.issues[name]["timelineItems"] = lambda info, last, itemTypes, first=None: {
+            "nodes": self.issues[name]["history"][-last:]
         }
         return self.issues[name]
 
@@ -163,9 +178,36 @@ class FakeGitHub:
                 **fields,
             },
         }
+        item["status_at"] = self.tick()
         item["fieldValueByName"] = lambda info, name: self._value(item, name)
         self.items.append(item)
         return item
+
+    def tick(self):
+        """Return the time of the next change, a second after the one before."""
+        minutes, seconds = divmod(next(self.ticks), 60)
+        return f"2026-12-30T12:{minutes:02}:{seconds:02}Z"
+
+    def move(self, item, status, by="sh4i-yurei", board="board"):
+        """Put a card in another column, as an account does on the board's page."""
+        if status == item["values"]["Status"]:
+            return
+        before, item["values"]["Status"] = item["values"]["Status"], status
+        item["status_at"] = self.tick()
+        self.history(item, before, status, by, board)
+
+    def history(self, item, before, status, by, board="board"):
+        if (item["content"] or {}).get("__typename") == "Issue":
+            item["content"]["history"].append(
+                {
+                    "__typename": "ProjectV2ItemStatusChangedEvent",
+                    "actor": by and {"__typename": "User", "login": by},
+                    "createdAt": self.tick(),
+                    "previousStatus": before or "",
+                    "status": status,
+                    "project": board and {"id": board},
+                }
+            )
 
     def cards(self):
         """Return every card as (status, name, asks, outcome), in the board's order."""
@@ -306,7 +348,11 @@ class FakeGitHub:
         if not value:
             return None
         if name == "Status":
-            return {"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": value}
+            return {
+                "__typename": "ProjectV2ItemFieldSingleSelectValue",
+                "name": value,
+                "updatedAt": item["status_at"],
+            }
         return {"__typename": "ProjectV2ItemFieldTextValue", "text": value}
 
     def _find(self, given, editing=True):
@@ -361,7 +407,7 @@ class FakeGitHub:
         if name == "Status":
             option = input["value"]["singleSelectOptionId"].removeprefix("option-")
             assert option in self.statuses
-            item["values"]["Status"] = option
+            self.move(item, option, by=self.login)
         else:
             text = input["value"]["text"]
             if len(text.encode()) > 1024:

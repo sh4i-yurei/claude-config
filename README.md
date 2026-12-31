@@ -37,8 +37,11 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
   requires the board's `Set by program` text field, and leaves a card moved by hand in its
   column while naming the move. `boards_serve.py --settings <file>` is the same writer as a
   service: it takes reports of the queue's cards over HTTP, keeps the boards in its settings like
-  them and asks how finished work ended. It never reads the queue. It holds the GitHub token, and
-  accepts a report only from a sender that shows a second token of its own.
+  them and asks how finished work ended. A card moved by hand is named in its answers once the move
+  has stayed for a minute, and goes back to its place once a report says that a queue row for the
+  move exists. An issue's card that the machine account or one of GitHub's rules moved goes back
+  without one. It never reads the queue. It holds the GitHub token, and accepts a report only from
+  a sender that shows a second token of its own.
 - `telemetry/`: a Podman Quadlet unit and an OpenTelemetry Collector config that keep Claude
   Code's `skill_activated` events, and nothing else, in one local file. See
   [Skill telemetry](#skill-telemetry).

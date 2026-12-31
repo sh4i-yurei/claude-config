@@ -22,6 +22,7 @@ from test_board_report import REPORT
 from test_board_write import NO_ROWS, body
 
 WORKFLOW = Path(__file__).resolve().parents[1] / "tools/workflow"
+FIXTURES = Path(__file__).parent / "fixtures/board_reports"
 PROGRAM = WORKFLOW / "boards_serve.py"
 START = datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
 TOKEN = "sender-secret"
@@ -145,7 +146,7 @@ class Writer:
         answer = line.getresponse()
         return answer.status, json.loads(answer.read())
 
-    def report(self, *cards, held=(), endings=(), read_at=None):
+    def report(self, *cards, held=(), endings=(), read_at=None, filed=()):
         reading = {
             "read_at": (read_at or self.now).isoformat(),
             "cards": list(cards),
@@ -155,10 +156,11 @@ class Writer:
                 for item, ended in endings
             ],
         }
-        return self.ask(body=json.dumps({"version": 1, "reading": reading}))
+        report = {"version": 1, "reading": reading, "moves_filed": list(filed)}
+        return self.ask(body=json.dumps(report))
 
     def alive(self):
-        return self.ask(body=b'{"version": 1, "reading": null}')
+        return self.ask(body=b'{"version": 1, "reading": null, "moves_filed": []}')
 
     def after(self, **time):
         self.now += timedelta(**time)
@@ -243,7 +245,7 @@ def test_05_a_body_that_is_too_long_is_refused_before_it_is_read(writer):
         413,
         {"error": "too large"},
     )
-    longest = json.dumps({"version": 1, "reading": None}).ljust(5_000_000)
+    longest = (FIXTURES / "alive.json").read_text().ljust(5_000_000)
     assert writer.ask(body=longest)[0] == 200
 
 
@@ -1002,10 +1004,12 @@ def test_25_a_stop_finishes_the_card_and_starts_no_other(
                 line.request(
                     "POST",
                     "/v1/report",
-                    json.dumps({"version": 1, "reading": reading}),
+                    json.dumps({"version": 1, "reading": reading, "moves_filed": []}),
                     {"Host": HOST, "Authorization": f"Bearer {TOKEN}"},
                 )
-                assert line.getresponse().status == 200
+                if line.getresponse().status != 200:
+                    # Nothing will be written, so nothing else would end the program.
+                    os.kill(os.getpid(), signal.SIGTERM)
                 return
             except ConnectionError:
                 nap(0.05)
@@ -1061,7 +1065,9 @@ def test_25_it_runs_as_a_program():
 
 
 def test_02_a_field_name_cannot_add_a_line_to_the_log(writer, capsys):
-    sent = json.dumps({"version": 1, "reading": None, "x\nZebra: 9 changed": 1})
+    sent = json.dumps(
+        {"version": 1, "reading": None, "moves_filed": [], "x\nZebra: 9 changed": 1}
+    )
 
     assert writer.ask(body=sent) == (400, {"error": "x\nZebra: 9 changed"})
     assert capsys.readouterr().out == "request refused: 400 x?Zebra: 9 changed\n"
