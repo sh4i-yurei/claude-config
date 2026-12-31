@@ -1379,13 +1379,14 @@ def _path(raw):
 
 
 def _raw_entries(*commits):
-    data = _git_bytes(
-        "diff-tree", "-r", "-z", "-M", "--raw", "--no-commit-id", "--root", *commits
-    ).split(b"\0")
+    fields = iter(
+        _git_bytes(
+            "diff-tree", "-r", "-z", "-M", "--raw", "--no-commit-id", "--root", *commits
+        ).split(b"\0")
+    )
     entries = []
-    index = 0
-    while index < len(data) and data[index]:
-        header = data[index]
+    # Every record ends with a NUL, so the last field is empty.
+    while header := next(fields):
         status = header.rsplit(b" ", 1)[-1][:1]
         if not header.startswith(b":") or status not in (
             b"A",
@@ -1396,27 +1397,33 @@ def _raw_entries(*commits):
             b"T",
         ):
             raise IssueError(f"{commits[-1]}: invalid raw diff entry")
-        old = data[index + 1]
+        path = next(fields)
         if status in (b"R", b"C"):
-            new = data[index + 2]
-            index += 3
-        else:
-            new = old
-            index += 2
-        entries.append((status, new))
+            path = next(fields)
+        entries.append((status, path))
     return entries
 
 
 def _binary_entries(*commits):
-    data = _git_bytes(
-        "diff-tree", "-r", "-z", "-M", "--numstat", "--no-commit-id", "--root", *commits
-    ).split(b"\0")
+    fields = iter(
+        _git_bytes(
+            "diff-tree",
+            "-r",
+            "-z",
+            "-M",
+            "--numstat",
+            "--no-commit-id",
+            "--root",
+            *commits,
+        ).split(b"\0")
+    )
     binary = []
-    index = 0
-    while index < len(data) and data[index]:
-        first = data[index]
+    while first := next(fields):
         binary.append(first.startswith(b"-\t-\t"))
-        index += 3 if first.endswith(b"\t") else 1
+        # A renamed file's old and new names follow in fields of their own.
+        if first.endswith(b"\t"):
+            next(fields)
+            next(fields)
     return binary
 
 

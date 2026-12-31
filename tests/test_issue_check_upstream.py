@@ -1553,7 +1553,7 @@ def test_a_name_after_a_nul_byte_far_into_a_merged_file_is_found(both_changed):
     )
 
 
-@pytest.mark.parametrize("missing", ["--raw", "--numstat", "-p"])
+@pytest.mark.parametrize("missing", ["--raw", "--numstat", "-U0"])
 def test_a_merges_file_list_that_does_not_fit_its_patch_is_exit_two(
     both_changed, tmp_path, monkeypatch, missing
 ):
