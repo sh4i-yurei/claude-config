@@ -54,8 +54,16 @@ class Reading:
     endings: dict
 
 
+@dataclass(frozen=True)
+class Report:
+    """One report: a reading, or None, and the moves that a row exists for."""
+
+    reading: Reading | None
+    moves_filed: frozenset
+
+
 def parse(body):
-    """Return the report's reading, or None when it has none."""
+    """Return what the report holds."""
     try:
         report = json.loads(body)
     except (ValueError, RecursionError) as error:
@@ -67,12 +75,13 @@ def parse(body):
         raise ReportError("version")
     if type(report["version"]) is not int or report["version"] != VERSION:
         raise OtherVersion
-    whole(report, "", ("version", "reading"))
-    if report["reading"] is None:
-        return None
-    reading = whole(
-        report["reading"], "reading", ("read_at", "cards", "held", "endings")
-    )
+    whole(report, "", ("version", "reading", "moves_filed"))
+    reading = None if report["reading"] is None else reading_of(report["reading"])
+    return Report(reading, frozenset(texts(report["moves_filed"], "moves_filed")))
+
+
+def reading_of(value):
+    reading = whole(value, "reading", ("read_at", "cards", "held", "endings"))
     return Reading(
         read_at=time_of(reading["read_at"], "reading.read_at"),
         cards=cards_of(reading["cards"]),
