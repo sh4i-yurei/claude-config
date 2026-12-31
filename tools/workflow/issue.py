@@ -1378,14 +1378,15 @@ def _path(raw):
     return raw.decode("utf-8", "backslashreplace")
 
 
-def _raw_entries(sha):
-    data = _git_bytes(
-        "diff-tree", "-r", "-z", "-M", "--raw", "--no-commit-id", "--root", sha
-    ).split(b"\0")
+def _raw_entries(*commits):
+    fields = iter(
+        _git_bytes(
+            "diff-tree", "-r", "-z", "-M", "--raw", "--no-commit-id", "--root", *commits
+        ).split(b"\0")
+    )
     entries = []
-    index = 0
-    while index < len(data) and data[index]:
-        header = data[index]
+    # Every record ends with a NUL, so the last field is empty.
+    while header := next(fields):
         status = header.rsplit(b" ", 1)[-1][:1]
         if not header.startswith(b":") or status not in (
             b"A",
@@ -1395,32 +1396,38 @@ def _raw_entries(sha):
             b"D",
             b"T",
         ):
-            raise IssueError(f"{sha}: invalid raw diff entry")
-        old = data[index + 1]
+            raise IssueError(f"{commits[-1]}: invalid raw diff entry")
+        path = next(fields)
         if status in (b"R", b"C"):
-            new = data[index + 2]
-            index += 3
-        else:
-            new = old
-            index += 2
-        entries.append((status, new))
+            path = next(fields)
+        entries.append((status, path))
     return entries
 
 
-def _binary_entries(sha):
-    data = _git_bytes(
-        "diff-tree", "-r", "-z", "-M", "--numstat", "--no-commit-id", "--root", sha
-    ).split(b"\0")
+def _binary_entries(*commits):
+    fields = iter(
+        _git_bytes(
+            "diff-tree",
+            "-r",
+            "-z",
+            "-M",
+            "--numstat",
+            "--no-commit-id",
+            "--root",
+            *commits,
+        ).split(b"\0")
+    )
     binary = []
-    index = 0
-    while index < len(data) and data[index]:
-        first = data[index]
+    while first := next(fields):
         binary.append(first.startswith(b"-\t-\t"))
-        index += 3 if first.endswith(b"\t") else 1
+        # A renamed file's old and new names follow in fields of their own.
+        if first.endswith(b"\t"):
+            next(fields)
+            next(fields)
     return binary
 
 
-def _patch_sections(sha):
+def _patch_sections(*commits):
     data = _git_bytes(
         "diff-tree",
         "-r",
@@ -1435,7 +1442,7 @@ def _patch_sections(sha):
         "--dst-prefix=b/",
         "--no-commit-id",
         "--root",
-        sha,
+        *commits,
     )
     sections = []
     for line in data.split(b"\n"):
@@ -1444,6 +1451,67 @@ def _patch_sections(sha):
         if sections:
             sections[-1].append(line)
     return sections
+
+
+def _added_lines(section):
+    """Yield the number and content of each line a file's patch adds."""
+    line_no = None
+    for line in section:
+        hunk = re.match(rb"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+        if hunk:
+            line_no = int(hunk.group(1))
+        elif line_no is not None:
+            if line.startswith(b"+"):
+                yield line_no, line[1:]
+                line_no += 1
+            elif line.startswith(b" "):
+                line_no += 1
+
+
+def _changes(sha, *parent):
+    """Map each file a commit changes to whether it is new, whether it is binary, and its added lines.
+
+    Without a parent, the commit is compared with its own.
+    """
+    entries = _raw_entries(*parent, sha)
+    binary = _binary_entries(*parent, sha)
+    sections = _patch_sections(*parent, sha)
+    # A file that changes its type has two parts in the patch: the old one deleted, the new one added.
+    types = sum(status == b"T" for status, _ in entries)
+    if len(sections) != len(entries) + types or len(binary) != len(entries):
+        raise IssueError(f"{sha}: diff sections don't match the file list")
+    parts = iter(sections)
+    changes = {}
+    for (status, path), is_binary in zip(entries, binary):
+        if status == b"T":
+            next(parts)
+        is_new = status in (b"A", b"C", b"R")
+        changes[path] = (is_new, is_binary, dict(_added_lines(next(parts))))
+    return changes
+
+
+def _merge_changes(sha, parents):
+    """Return what a merge itself adds: only what is added against each parent."""
+    first, second = (_changes(sha, _path(parent)) for parent in parents)
+    changes = {}
+    for path, (is_new, is_binary, lines) in first.items():
+        if path not in second:
+            continue
+        also_new, also_binary, others = second[path]
+        # A binary parent shows none of its lines, so it can't account for any of the merge's.
+        if is_binary:
+            lines = others
+        elif not also_binary:
+            lines = {number: lines[number] for number in lines if number in others}
+        changes[path] = (is_new and also_new, is_binary and also_binary, lines)
+    return changes
+
+
+def _is_base_merge(parents, base):
+    """Whether a merge only brings in commits the base already has."""
+    return len(parents) == 2 and not _git_bytes(
+        "rev-list", _path(parents[1]), f"^{base}"
+    )
 
 
 def _commit_parts(sha, base, out):
@@ -1465,8 +1533,9 @@ def _commit_parts(sha, base, out):
         if (key == "encoding" and count > 1) or (key != "encoding" and count != 1):
             quantity = "at most one" if key == "encoding" else "exactly one"
             out.append(f"{sha} must have {quantity} {key} header")
-    merge = len(fields.get("parent", [])) > 1
-    if merge:
+    parents = fields.get("parent", [])
+    refused_merge = len(parents) > 1 and not _is_base_merge(parents, base)
+    if refused_merge:
         out.append(f"{sha} is a merge commit; rebase onto {base} instead")
     encodings = fields.get("encoding", [])
     bad_encoding = False
@@ -1474,7 +1543,7 @@ def _commit_parts(sha, base, out):
         if value.lower() != b"utf-8":
             out.append(f"{sha} has encoding {_path(value)}; only UTF-8 can be checked")
             bad_encoding = True
-    return fields, message, merge, bad_encoding
+    return fields, message, refused_merge, bad_encoding
 
 
 def _identity_value(value):
@@ -1536,7 +1605,7 @@ def _line_findings(where, value, rules, out, *, base=None, cache=None):
 def _check_commit(object_id, base, rules, out, cache):
     sha = _git_bytes("rev-parse", "--short=7", object_id).decode().strip()
     before = len(out)
-    fields, message, merge, bad_encoding = _commit_parts(sha, base, out)
+    fields, message, refused_merge, bad_encoding = _commit_parts(sha, base, out)
     refused = len(out) - before
     identity_refused = False
     for key in ("author", "committer"):
@@ -1557,52 +1626,44 @@ def _check_commit(object_id, base, rules, out, cache):
                 count, _ = _line_findings(f"{sha} message:{number}", line, rules, out)
                 refused += count
     added_refusal = False
-    if not merge:
-        entries = _raw_entries(sha)
-        binary = _binary_entries(sha)
-        sections = _patch_sections(sha)
-        if len(sections) != len(entries) or len(binary) != len(entries):
-            raise IssueError(f"{sha}: diff sections don't match the file list")
-        for (status, raw_path), is_binary, section in zip(entries, binary, sections):
-            path = _path(raw_path)
-            if status in (b"A", b"C", b"R"):
-                try:
-                    raw_path.decode("utf-8")
-                except UnicodeDecodeError:
-                    out.append(f"{sha} path {path} is not valid UTF-8")
-                    refused += 1
-                else:
-                    count, _ = _line_findings(f"{sha} path {path}", path, rules, out)
-                    refused += count
-            if is_binary:
-                out.append(f"{sha} {path} is binary and can't be checked")
+    parents = fields.get("parent", [])
+    if refused_merge:
+        changes = {}
+    elif len(parents) > 1:
+        changes = _merge_changes(sha, parents)
+    else:
+        changes = _changes(sha)
+    for raw_path, (is_new, is_binary, lines) in changes.items():
+        path = _path(raw_path)
+        if is_new:
+            try:
+                raw_path.decode("utf-8")
+            except UnicodeDecodeError:
+                out.append(f"{sha} path {path} is not valid UTF-8")
                 refused += 1
-            line_no = None
-            for line in section:
-                hunk = re.match(rb"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
-                if hunk:
-                    line_no = int(hunk.group(1))
-                elif line_no is not None:
-                    if line.startswith(b"+"):
-                        try:
-                            value = line[1:].decode("utf-8")
-                        except UnicodeDecodeError:
-                            out.append(f"{sha} {path}:{line_no} is not valid UTF-8")
-                            refused += 1
-                        else:
-                            count, refused_here = _line_findings(
-                                f"{sha} {path}:{line_no}",
-                                value,
-                                rules,
-                                out,
-                                base=base,
-                                cache=cache,
-                            )
-                            refused += count
-                            added_refusal |= refused_here
-                        line_no += 1
-                    elif line.startswith(b" "):
-                        line_no += 1
+            else:
+                count, _ = _line_findings(f"{sha} path {path}", path, rules, out)
+                refused += count
+        if is_binary:
+            out.append(f"{sha} {path} is binary and can't be checked")
+            refused += 1
+        for line_no, line in lines.items():
+            try:
+                value = line.decode("utf-8")
+            except UnicodeDecodeError:
+                out.append(f"{sha} {path}:{line_no} is not valid UTF-8")
+                refused += 1
+            else:
+                count, refused_here = _line_findings(
+                    f"{sha} {path}:{line_no}",
+                    value,
+                    rules,
+                    out,
+                    base=base,
+                    cache=cache,
+                )
+                refused += count
+                added_refusal |= refused_here
     return refused, identity_refused, added_refusal
 
 

@@ -120,6 +120,26 @@ def range_check(repo, *args):
     )
 
 
+PERSON = ("-c", "user.name=someone", "-c", "user.email=someone@example.com")
+
+
+def merge(repo, *branches, files=(), author=AUTHOR, message="Merge main"):
+    """Merge branches, then write these files, whatever Git made of them."""
+    git(repo, *PERSON, "merge", "-q", "--no-ff", "--no-commit", *branches, check=False)
+    assert git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").stdout
+    for name, content in dict(files).items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_bytes(content)
+    return commit(repo, message, author=author)
+
+
+def merge_refused(sha, commits):
+    return failed(
+        [f"{sha} is a merge commit; rebase onto upstream/main instead"],
+        commits=commits,
+    )
+
+
 def failed(lines, count=1, commits=1, *, added=False, identity=False):
     hints = []
     if identity:
@@ -393,27 +413,8 @@ def test_c8_merge_refused(repo):
     git(repo, "switch", "-q", "main")
     commit(repo, "main change")
     git(repo, "switch", "-q", "work")
-    git(
-        repo,
-        "-c",
-        "user.name=sh4i-yurei",
-        "-c",
-        "user.email=232996764+sh4i-yurei@users.noreply.github.com",
-        "merge",
-        "--no-ff",
-        "-q",
-        "-m",
-        "Merge main",
-        "main",
-    )
-    sha = git(repo, "rev-parse", "--short=7", "HEAD").stdout.decode().strip()
-    assert range_check(repo) == (
-        1,
-        failed(
-            [f"{sha} is a merge commit; rebase onto upstream/main instead"], commits=3
-        ),
-        "",
-    )
+    sha = merge(repo, "main")
+    assert range_check(repo) == (1, merge_refused(sha, 3), "")
 
 
 @runs_the_hook
@@ -765,14 +766,22 @@ def test_context_lines_keep_the_line_number(repo, monkeypatch):
     )
 
 
-def test_type_change_is_exit_two(repo):
+def test_a_file_that_becomes_a_link_is_checked(repo):
     (repo / "src/poll.ts").unlink()
-    (repo / "src/poll.ts").symlink_to("target")
-    sha = commit(repo, "file becomes a link")
+    (repo / "src/poll.ts").symlink_to("Mark")
+    (repo / "src/z.ts").write_bytes(b"for Mark\n")
+    sha = commit(repo, "link")
     assert range_check(repo) == (
-        2,
+        1,
+        failed(
+            [
+                f'{sha} src/poll.ts:1 has a personal name: "Mark"',
+                f'{sha} src/z.ts:1 has a personal name: "Mark"',
+            ],
+            2,
+            added=True,
+        ),
         "",
-        f"{sha}: diff sections don't match the file list\n",
     )
 
 
@@ -1270,3 +1279,321 @@ def test_usage_errors_name_the_missing_option(repo, args, message):
     code, out, err = result(repo, *args)
     assert (code, out) == (2, "")
     assert err.endswith(f" error: {message}\n")
+
+
+def upstream_moves(repo, files, message="upstream change"):
+    """Commit files on upstream's main, then go back to the work branch."""
+    git(repo, "switch", "-q", "main")
+    for name, content in files.items():
+        (repo / name).write_bytes(content)
+    commit(repo, message, author="Someone Else <else@example.com>")
+    git(repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    git(repo, "switch", "-q", "work")
+
+
+@pytest.fixture
+def both_changed(repo):
+    """Upstream and the work branch changed the same line and one file each."""
+    (repo / "src/poll.ts").write_bytes(b"ours\n")
+    (repo / "src/ours.ts").write_bytes(b"ours\n")
+    commit(repo, "our change")
+    upstream_moves(repo, {"src/poll.ts": b"theirs\n", "src/theirs.ts": b"theirs\n"})
+    return repo
+
+
+def test_merge_of_upstreams_main_passes(both_changed):
+    merge(both_changed, "main", files={"src/poll.ts": b"ours and theirs\n"})
+    assert range_check(both_changed) == (
+        0,
+        "upstream check passed: 2 commits, 0 text files\n",
+        "",
+    )
+
+
+def test_merge_of_an_older_upstream_commit_passes(both_changed):
+    git(both_changed, "branch", "older", "main")
+    upstream_moves(both_changed, {"src/later.ts": b"later\n"})
+    merge(both_changed, "older", files={"src/poll.ts": b"both\n"})
+    assert range_check(both_changed)[0] == 0
+
+
+def test_merge_of_a_newer_main_than_the_base_is_refused(both_changed):
+    git(both_changed, "update-ref", "refs/remotes/upstream/main", "main^")
+    sha = merge(both_changed, "main", files={"src/poll.ts": b"both\n"})
+    code, out, _ = range_check(both_changed)
+    assert code == 1
+    assert f"{sha} is a merge commit; rebase onto upstream/main instead" in out
+
+
+def test_merge_with_upstreams_main_as_the_first_parent_is_refused(both_changed):
+    git(both_changed, "switch", "-q", "--detach", "main")
+    sha = merge(both_changed, "work", files={"src/poll.ts": b"both\n"})
+    assert range_check(both_changed) == (1, merge_refused(sha, 2), "")
+
+
+def test_merge_of_three_parents_is_refused(repo):
+    commit(repo, "our change")
+    for name in ("one", "two"):
+        git(repo, "switch", "-q", "-c", name, "upstream/main")
+        (repo / f"src/{name}.ts").write_bytes(b"clean\n")
+        commit(repo, name)
+        git(repo, "switch", "-q", "main")
+        git(repo, *PERSON, "merge", "-q", "--no-edit", name)
+        git(repo, "switch", "-q", "work")
+    git(repo, "update-ref", "refs/remotes/upstream/main", "main")
+    sha = merge(repo, "one", "two")
+    assert range_check(repo) == (1, merge_refused(sha, 2), "")
+
+
+def test_lines_only_the_merge_has_are_checked(both_changed):
+    (both_changed / "src/poll.ts").write_bytes(b"1\n2\nours\n")
+    commit(both_changed, "more of ours")
+    sha = merge(
+        both_changed,
+        "main",
+        files={"src/poll.ts": b"1\n2\nours\ntheirs\nask Mark\n+Mark\n"},
+    )
+    assert range_check(both_changed) == (
+        1,
+        failed(
+            [
+                f'{sha} src/poll.ts:5 has a personal name: "Mark"',
+                f'{sha} src/poll.ts:6 has a personal name: "Mark"',
+            ],
+            2,
+            commits=3,
+            added=True,
+        ),
+        "",
+    )
+
+
+def test_a_line_from_upstream_is_not_reported_as_ours(repo):
+    (repo / "src/poll.ts").write_bytes(b"ours\nold\n")
+    commit(repo, "our change")
+    upstream_moves(repo, {"src/poll.ts": b"old\nthanks to Mark\n"})
+    merge(repo, "main", files={"src/poll.ts": b"ours\nold\nthanks to Mark\n"})
+    assert range_check(repo) == (
+        0,
+        "upstream check passed: 2 commits, 0 text files\n",
+        "",
+    )
+
+
+def test_our_line_is_reported_by_its_own_commit_and_not_by_the_merge(repo):
+    (repo / "src/poll.ts").write_bytes(b"for Mark\nold\n")
+    sha = commit(repo, "our change")
+    upstream_moves(repo, {"src/poll.ts": b"old\ntheirs\n"})
+    merge(repo, "main", files={"src/poll.ts": b"for Mark\nold\ntheirs\n"})
+    assert range_check(repo) == (
+        1,
+        failed(
+            [f'{sha} src/poll.ts:1 has a personal name: "Mark"'], commits=2, added=True
+        ),
+        "",
+    )
+
+
+def test_line_numbers_in_a_later_part_of_a_merged_file(repo):
+    lines = [b"%d\n" % number for number in range(1, 21)]
+    # Git repeats this line after the @@ of the next part.
+    lines[11] = b"function f() { // +7 @@ x\n"
+    (repo / "src/long.ts").write_bytes(b"".join(lines))
+    git(repo, "switch", "-q", "main")
+    commit(repo, "long file")
+    git(repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    git(repo, "switch", "-q", "work")
+    git(repo, "reset", "-q", "--hard", "main")
+    ours, theirs = lines.copy(), lines.copy()
+    ours[1], theirs[1] = b"ours\n", b"theirs\n"
+    ours[14:16], theirs[14] = [b"ours\n"], b"theirs\n"
+    (repo / "src/long.ts").write_bytes(b"".join(ours))
+    commit(repo, "our change")
+    upstream_moves(repo, {"src/long.ts": b"".join(theirs)})
+    merged = lines.copy()
+    merged[1:2] = [b"both\n", b"ours\n", b"theirs\n"]
+    merged[18] = b"Mark\n"
+    sha = merge(repo, "main", files={"src/long.ts": b"".join(merged)})
+    assert range_check(repo) == (
+        1,
+        failed(
+            [f'{sha} src/long.ts:19 has a personal name: "Mark"'], commits=2, added=True
+        ),
+        "",
+    )
+
+
+def test_only_a_path_that_is_new_to_both_sides_is_checked(both_changed):
+    upstream_moves(both_changed, {"src/sh4i_yurei-theirs.ts": b"1\n"})
+    sha = merge(
+        both_changed,
+        "main",
+        files={
+            "src/poll.ts": b"both\n",
+            "src/sh4i_yurei-theirs.ts": b"2\n",
+            "src/sh4i_yurei-new.ts": b"clean\n",
+        },
+    )
+    assert range_check(both_changed) == (
+        1,
+        failed(
+            [
+                f'{sha} path src/sh4i_yurei-new.ts has a private path: "sh4i_yurei"',
+            ],
+            commits=2,
+        ),
+        "",
+    )
+
+
+def test_binary_file_is_refused_only_when_it_differs_from_both_sides(repo):
+    (repo / "ours.png").write_bytes(b"\0ours")
+    ours = commit(repo, "our image")
+    upstream_moves(repo, {"theirs.png": b"\0theirs"})
+    merge(repo, "main")
+    refusal = f"{ours} ours.png is binary and can't be checked"
+    assert range_check(repo) == (1, failed([refusal], commits=2), "")
+    git(repo, "reset", "-q", "--hard", ours)
+    sha = merge(repo, "main", files={"theirs.png": b"\0changed"})
+    assert range_check(repo) == (
+        1,
+        failed(
+            [refusal, f"{sha} theirs.png is binary and can't be checked"], 2, commits=2
+        ),
+        "",
+    )
+
+
+@pytest.mark.parametrize("binary_side", ["ours", "upstream"])
+def test_lines_are_checked_when_the_file_is_binary_on_one_side(repo, binary_side):
+    old, new = b"\0old\n", b"text\n"
+    if binary_side == "upstream":
+        old, new = new, old
+    git(repo, "switch", "-q", "main")
+    (repo / "data").write_bytes(old)
+    commit(repo, "data")
+    git(repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    git(repo, "switch", "-q", "work")
+    git(repo, "reset", "-q", "--hard", "main")
+    commit(repo, "our change")
+    upstream_moves(repo, {"data": new})
+    sha = merge(repo, "main", files={"data": b"text\nfor Mark\n"})
+    assert range_check(repo) == (
+        1,
+        failed([f'{sha} data:2 has a personal name: "Mark"'], commits=2, added=True),
+        "",
+    )
+
+
+def test_a_file_we_renamed_is_compared_with_upstreams_old_one(repo):
+    lines = b"".join(b"%d\n" % number for number in range(1, 21))
+    git(repo, "switch", "-q", "main")
+    (repo / "src/old.ts").write_bytes(lines)
+    commit(repo, "long file")
+    git(repo, "update-ref", "refs/remotes/upstream/main", "HEAD")
+    git(repo, "switch", "-q", "work")
+    git(repo, "reset", "-q", "--hard", "main")
+    git(repo, "mv", "src/old.ts", "src/new.ts")
+    commit(repo, "rename it")
+    upstream_moves(repo, {"src/old.ts": lines + b"thanks to Mark\n"})
+    merge(repo, "main")
+    assert (repo / "src/new.ts").read_bytes() == lines + b"thanks to Mark\n"
+    assert range_check(repo) == (
+        0,
+        "upstream check passed: 2 commits, 0 text files\n",
+        "",
+    )
+
+
+def test_a_link_that_only_the_merge_has_is_checked(both_changed):
+    git(both_changed, *PERSON, "merge", "-q", "--no-commit", "main", check=False)
+    (both_changed / "src/poll.ts").unlink()
+    (both_changed / "src/poll.ts").symlink_to("Mark")
+    sha = commit(both_changed, "Merge main")
+    assert range_check(both_changed) == (
+        1,
+        failed(
+            [f'{sha} src/poll.ts:1 has a personal name: "Mark"'], commits=2, added=True
+        ),
+        "",
+    )
+
+
+def test_a_file_that_upstream_made_a_link_passes(repo):
+    (repo / "src/ours.ts").write_bytes(b"ours\n")
+    commit(repo, "our change")
+    git(repo, "switch", "-q", "main")
+    (repo / "src/poll.ts").unlink()
+    (repo / "src/poll.ts").symlink_to("Mark")
+    upstream_moves(repo, {})
+    sha = merge(repo, "main", files={"src/z.ts": b"Mark\n"})
+    assert range_check(repo) == (
+        1,
+        failed(
+            [f'{sha} src/z.ts:1 has a personal name: "Mark"'], commits=2, added=True
+        ),
+        "",
+    )
+
+
+def test_a_name_after_a_nul_byte_far_into_a_merged_file_is_found(both_changed):
+    # Git calls a file binary only for a NUL byte in its first 8000 bytes.
+    filler = b"".join(b"line %d of filler text here\n" % n for n in range(600))
+    sha = merge(
+        both_changed,
+        "main",
+        files={"src/poll.ts": b"both\n", "src/big.ts": filler + b"ok\0 for Mark\n"},
+    )
+    assert range_check(both_changed) == (
+        1,
+        failed(
+            [f'{sha} src/big.ts:601 has a personal name: "Mark"'], commits=2, added=True
+        ),
+        "",
+    )
+
+
+@pytest.mark.parametrize("missing", ["--raw", "--numstat", "-U0"])
+def test_a_merges_file_list_that_does_not_fit_its_patch_is_exit_two(
+    both_changed, tmp_path, monkeypatch, missing
+):
+    sha = merge(both_changed, "main", files={"src/poll.ts": b"both\n"})
+    second = git(both_changed, "rev-parse", "main").stdout.decode().strip()
+    real = git(both_changed, "--exec-path").stdout.decode().strip() + "/git"
+    stand_in = tmp_path / "bin"
+    stand_in.mkdir()
+    (stand_in / "git").write_text(
+        "#!/bin/bash\n"
+        f'if [[ $1 == diff-tree && " $* " == *" {missing} "*{second}* ]]; then exit; fi\n'
+        f'exec {real} "$@"\n'
+    )
+    (stand_in / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stand_in}:{os.environ['PATH']}")
+    assert range_check(both_changed) == (
+        2,
+        "",
+        f"{sha}: diff sections don't match the file list\n",
+    )
+
+
+def test_message_and_identity_of_an_accepted_merge_are_checked(both_changed):
+    sha = merge(
+        both_changed,
+        "main",
+        files={"src/poll.ts": b"both\n"},
+        author="Mark T <mark@example.com>",
+        message="Merge main for Mark",
+    )
+    code, out, _ = range_check(both_changed)
+    assert code == 1
+    assert out.splitlines()[:3] == [
+        f'{sha} author is "Mark T <mark@example.com>", not "{AUTHOR}"',
+        f'{sha} committer is "Mark T <mark@example.com>", not "{AUTHOR}"',
+        f'{sha} message:1 has a personal name: "Mark"',
+    ]
+
+
+def test_a_push_with_a_merge_of_upstreams_main_passes(both_changed):
+    merge(both_changed, "main", files={"src/poll.ts": b"both\n"})
+    line = b"refs/heads/work " + head(both_changed) + b" refs/heads/work " + b"0" * 40
+    assert pre_push(both_changed, line)[0] == 0

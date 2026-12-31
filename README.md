@@ -386,7 +386,13 @@ outside a Git repository.
 An added line may repeat a seat address, private path, hostname, or private address only when
 the whole token is already in the tree at `upstream/main`. The check prints each such finding
 as exempt. Names, secrets, attribution, commit messages, paths, branch names, and draft text
-have no exemption. Exit 0 means the checked input passed; exit 1 names refused content; exit
+have no exemption.
+
+A merge commit passes when it has two parents and the second is already in `--base`, as a merge of
+upstream's own `main` is. Its message and identity are checked like any commit's, and so are the paths, lines
+and binary files that are in neither parent. Every other merge is refused with the advice to rebase.
+
+Exit 0 means the checked input passed; exit 1 names refused content; exit
 2 means the check could not safely read or validate the input.
 
 The executable `tools/workflow/upstream-hooks/pre-push` runs the same check for every push
