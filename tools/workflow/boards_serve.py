@@ -262,12 +262,9 @@ def at_risk(problems):
     start = "Not right for 15 minutes or more: "
     text = start + "; ".join(named)
     if len(text) > TEXT_LIMIT:
-        shown = []
-        for name in named:
-            if len(start + "; ".join([*shown, name, "and more"])) > TEXT_LIMIT:
-                break
-            shown.append(name)
-        text = start + "; ".join([*shown, "and more"])
+        while len(start + "; ".join([*named, "and more"])) > TEXT_LIMIT:
+            named.pop()
+        text = start + "; ".join([*named, "and more"])
     return "AT_RISK", text
 
 
