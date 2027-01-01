@@ -21,10 +21,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode, urljoin, urlsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
 
 from common import append_log, load_config, repository_name, vault_root
 from gw import credential, normalize_url, public_address, session_token
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "vendor"))
+from protego import Protego
 
 EXIT_STATUS = {"found": 0, "not found": 3, "refused": 4, "error": 1}
 LOCAL_KINDS = {"vault", "ansible", "help", "doctor"}
@@ -51,8 +54,10 @@ FRESHNESS_DAYS = {
     "ip": 1,
     "domain": 7,
     "docs": 7,
+    "robots": 1,
 }
-BUILD_KINDS = set(FRESHNESS_DAYS)
+# robots.txt is fetched and archived on the way to a page, never looked up by itself.
+BUILD_KINDS = set(FRESHNESS_DAYS) - {"robots"}
 
 
 class BadArguments(ValueError):
@@ -218,6 +223,15 @@ def log_cached_response(response: RemoteResponse, *, root: Path) -> None:
     )
 
 
+def cached_response(
+    source_name: str, url: str, found: tuple[Path, dict[str, Any]], *, root: Path
+) -> RemoteResponse:
+    """Answer with an envelope that is already saved, and record that it was read."""
+    response = RemoteResponse(source_name, url, *found, True)
+    log_cached_response(response, root=root)
+    return response
+
+
 def gateway_response(
     kind: str,
     parts: list[str],
@@ -243,10 +257,7 @@ def gateway_response(
             subject=subject,
         )
         if cached is not None:
-            path, envelope = cached
-            response = RemoteResponse(source_name, url, path, envelope, True)
-            log_cached_response(response, root=root)
-            return response
+            return cached_response(source_name, url, cached, root=root)
 
     path = reserve_archive_path(kind, parts, root=root)
     command = [
@@ -297,7 +308,16 @@ def gateway_response(
     temporary.write_text(json.dumps(envelope, ensure_ascii=False), encoding="utf-8")
     temporary.replace(path)
     failure = "refused" if completed.returncode in {3, 4} else None
-    return RemoteResponse(source_name, url, path, envelope, False, failure)
+    # Without this line nobody would see that the reserve is not being kept.
+    warning = next(
+        (
+            line.removeprefix("[gw]").strip()
+            for line in completed.stderr.splitlines()
+            if "balance unknown" in line
+        ),
+        None,
+    )
+    return RemoteResponse(source_name, url, path, envelope, False, failure, warning)
 
 
 def response_archive(response: RemoteResponse) -> str | None:
@@ -1961,6 +1981,9 @@ def page_text_error(text: Any) -> str | None:
     return None
 
 
+FIRECRAWL_SCRAPE = "https://api.firecrawl.dev/v2/scrape"
+
+
 def firecrawl_page_fields(
     payload: Any,
 ) -> tuple[dict[str, Any] | None, Any, int | None]:
@@ -1984,19 +2007,13 @@ def bright_error_header(envelope: dict[str, Any]) -> str | None:
     return None
 
 
+def scrape_payload(envelope: dict[str, Any]) -> Any | None:
+    """Return what a saved Firecrawl answer holds, or None when it was no success."""
+    return remote_json(RemoteResponse("", "", None, envelope, True))[0]
+
+
 def firecrawl_page_cacheable(envelope: dict[str, Any]) -> bool:
-    payload, attempt = remote_json(
-        RemoteResponse(
-            "Firecrawl scrape",
-            "https://api.firecrawl.dev/v2/scrape",
-            None,
-            envelope,
-            True,
-        )
-    )
-    if attempt["status"] != "found":
-        return False
-    _data, markdown, status = firecrawl_page_fields(payload)
+    _data, markdown, status = firecrawl_page_fields(scrape_payload(envelope))
     return (status is None or status < 400) and page_text_error(markdown) is None
 
 
@@ -2008,6 +2025,86 @@ def bright_page_cacheable(envelope: dict[str, Any]) -> bool:
         and bright_error_header(envelope) is None
         and page_text_error(envelope.get("body")) is None
     )
+
+
+BYTE_ORDER_MARK = "\ufeff"
+UNSAFE_CHARACTERS = re.compile(r"[\\\x00-\x20\x7f]")
+
+
+def ambiguous_address(url: str) -> bool:
+    """Say whether a browser would fetch another address than the one written.
+
+    A browser resolves "." and ".." and their encoded forms and turns a backslash into
+    a slash, so robots.txt would be checked for one page and another would be read.
+    """
+    segments = urlsplit(url).path.lower().replace("%2e", ".").split("/")
+    return bool(UNSAFE_CHARACTERS.search(url) or {".", ".."} & {*segments})
+
+
+def robots_text(payload: Any) -> tuple[str | None, str | None]:
+    """Return the rules a site gave, or why they could not be read."""
+    data, _markdown, status = firecrawl_page_fields(payload)
+    if data is None or status is None:
+        return None, "no answer from the site"
+    if status in {404, 410}:
+        return "", None
+    text = data.get("rawHtml")
+    if not 200 <= status < 300 or not isinstance(text, str):
+        return None, f"the site answered {status}"
+    if text.lstrip().startswith("<") and "user-agent" in text.lower():
+        return None, "the rules came back as a web page"
+    return text.removeprefix(BYTE_ORDER_MARK), None
+
+
+def robots_cacheable(envelope: dict[str, Any]) -> bool:
+    return robots_text(scrape_payload(envelope))[0] is not None
+
+
+def robots_forbids(rules: str, target: str, agents: list[str]) -> str | None:
+    """Return the first of our names that these rules keep away from a page."""
+    parsed = Protego.parse(rules)
+    return next((name for name in agents if not parsed.can_fetch(target, name)), None)
+
+
+def robots_block(
+    target: str, *, fresh: bool = False, root: Path | None = None
+) -> dict[str, Any] | None:
+    """Return the attempt that stops a page lookup, or None when it may go on."""
+    parts = urlsplit(target)
+    rules_url = urlunsplit((parts.scheme, parts.netloc, "/robots.txt", "", ""))
+    response = gateway_response(
+        "robots",
+        [rules_url],
+        "robots.txt",
+        FIRECRAWL_SCRAPE,
+        curl_args=[
+            "--json",
+            json.dumps(
+                {"url": rules_url, "formats": ["rawHtml"], "maxAge": 0},
+                separators=(",", ":"),
+            ),
+        ],
+        fresh=fresh,
+        root=root,
+        cache_validator=robots_cacheable,
+    )
+    payload, attempt = remote_json(response)
+    rules, problem = None, attempt.get("reason")
+    if attempt["status"] == "found":
+        rules, problem = robots_text(payload)
+    if rules is None:
+        if attempt["status"] in {"found", "not found"}:
+            mark_attempt(attempt, "error")
+        attempt["reason"] = "robots.txt could not be read, so the page was not read" + (
+            f": {problem}" if problem else ""
+        )
+        return attempt
+    name = robots_forbids(rules, target, load_config()["robots"]["agents"])
+    if name is None:
+        return None
+    mark_attempt(attempt, "refused")
+    attempt["reason"] = f"robots.txt forbids this page for {name}"
+    return attempt
 
 
 def page_lookup(
@@ -2029,6 +2126,16 @@ def page_lookup(
             {"url": arguments[0]},
             "refused",
             {"reason": str(error)},
+            None,
+            [{"source": "routing", "status": "refused", "http": None}],
+        )
+    if ambiguous_address(arguments[0]):
+        reason = "a dot segment, backslash or space makes the address ambiguous"
+        return result(
+            "page",
+            {"url": target},
+            "refused",
+            {"reason": reason},
             None,
             [{"source": "routing", "status": "refused", "http": None}],
         )
@@ -2061,24 +2168,49 @@ def page_lookup(
             [{"source": "routing", "status": "refused", "http": None}],
         )
 
-    firecrawl_url = "https://api.firecrawl.dev/v2/scrape"
-    firecrawl = gateway_response(
-        cache_kind,
-        [target],
-        "Firecrawl scrape",
-        firecrawl_url,
-        curl_args=[
-            "--json",
-            json.dumps(
-                {"url": target, "formats": ["markdown"], "onlyMainContent": True},
-                separators=(",", ":"),
-            ),
-        ],
-        fresh=fresh,
-        root=root,
-        cache_validator=firecrawl_page_cacheable,
-        subject=subject,
-    )
+    saved = None
+    if not fresh:
+        saved = newest_cached_envelope(
+            cache_kind,
+            [target],
+            FRESHNESS_DAYS[cache_kind],
+            root=root,
+            url=FIRECRAWL_SCRAPE,
+            validator=firecrawl_page_cacheable,
+            subject=subject,
+        )
+    if saved is not None:
+        firecrawl = cached_response(
+            "Firecrawl scrape", FIRECRAWL_SCRAPE, saved, root=root or vault_root()
+        )
+    else:
+        blocked = robots_block(target, fresh=fresh, root=root)
+        if blocked is not None:
+            return result(
+                "page",
+                {"url": target},
+                final_status([blocked]),
+                {"reason": blocked["reason"]},
+                None,
+                [blocked],
+            )
+        firecrawl = gateway_response(
+            cache_kind,
+            [target],
+            "Firecrawl scrape",
+            FIRECRAWL_SCRAPE,
+            curl_args=[
+                "--json",
+                json.dumps(
+                    {"url": target, "formats": ["markdown"], "onlyMainContent": True},
+                    separators=(",", ":"),
+                ),
+            ],
+            fresh=fresh,
+            root=root,
+            cache_validator=firecrawl_page_cacheable,
+            subject=subject,
+        )
     payload, attempt = remote_json(firecrawl)
     tried = [attempt]
     data, markdown, target_status = firecrawl_page_fields(payload)

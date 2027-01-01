@@ -178,6 +178,9 @@ vault-commit -m "Workflow upkeep: a note" -- "10_Projects/16_Tooling/Workflow up
 vendor files match the upstream release. `hooks/bashlex_compat.py` contains both quote
 corrections: heredoc delimiters lose their quotes before matching, and nested script
 words have their source spans decoded. Ruff excludes explicitly named vendor files.
+`vendor/protego/` is the unmodified Protego 0.7.0, which reads `robots.txt` for
+`skills/research/scripts/lookup.py`; its license is beside it too. Python's own reader follows
+the standard only from 3.13 on, and CI runs 3.12.
 The guard reads commands only from Bash PreToolUse events. Codex also sends patch text
 in `tool_input.command` for `apply_patch`, and that text is not a shell command.
 For every agent, the guard refuses `gh issue create`, `gh api` POST requests to a

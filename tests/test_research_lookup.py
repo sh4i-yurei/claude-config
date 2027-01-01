@@ -33,6 +33,12 @@ class LookupTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        # What robots.txt does to a page lookup is in test_research_robots.py.
+        allowed = mock.patch.object(
+            lookup, "robots_block", return_value=None, create=True
+        )
+        allowed.start()
+        self.addCleanup(allowed.stop)
 
     def bw_status_standin(self, name, output, exit_code=0):
         folder = self.root / name

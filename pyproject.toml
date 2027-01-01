@@ -1,5 +1,5 @@
 [tool.ruff]
-extend-exclude = ["vendor/bashlex"]
+extend-exclude = ["vendor/bashlex", "vendor/protego"]
 force-exclude = true
 
 [tool.mutmut]

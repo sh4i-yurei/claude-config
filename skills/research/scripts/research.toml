@@ -30,6 +30,11 @@ write_tools = ["Read", "Edit", "Write"]
 [lookup]
 max_output_chars = 8000
 
+[robots]
+# A page is read only if robots.txt allows both names: the gateway's own and the page service's.
+agents = ["keepbreath.ing-research", "FirecrawlAgent"]
+agents_source = "gateway.user_agent above; docs.firecrawl.dev/advanced-scraping-guide, read 2027-01-01"
+
 [presets.survey]
 rounds = 2
 calls = 15
@@ -202,11 +207,11 @@ gap_source = "firecrawl-docs rate-limits.mdx, read 2026-09-26: free plan, 10 req
 key_item = "Firecrawl API key"
 key_header = "Authorization"
 key_format = "Bearer {key}"
-window_cycle_day = 19
-window_count = 1000
-window_initial_used = 211
-window_initial_end = "2026-10-19T00:00:00Z"
-window_source = "firecrawl-docs billing.mdx and GET /v2/team/credit-usage, 2026-09-26: free plan, 1,000 credits a month; cycle starts on the 19th; 141 used at 21:10:04Z plus 70 credits in archived gateway responses through 2026-09-27T03:57:50Z"
+balance_url = "https://api.firecrawl.dev/v2/team/credit-usage"
+balance_seconds = 600
+balance_reserve = 100
+balance_timeout_s = 15
+balance_source = "Workflow upkeep decision 122; the address is free and answered 1,211 credits on 2027-01-01, more than the plan's 1,000"
 
 [providers."api.brightdata.com"]
 bills_only_success = true

@@ -1,0 +1,281 @@
+[
+ {
+  "name": "rfc 5.1 other",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: *.gif$\nDisallow: /example/\nAllow: /publications/\n\nUser-agent: foobot\nDisallow:/\nAllow:/example/page.html\nAllow:/example/allowed.gif\n\nUser-agent: barbot\nUser-agent: bazbot\nDisallow: /example/page.html\n\nUser-agent: quxbot\n",
+  "expected": {
+   "/publications/a": true,
+   "/example/x": false,
+   "/a.gif": false,
+   "/b": true,
+   "/a.gif?x": true
+  }
+ },
+ {
+  "name": "rfc 5.1 foobot",
+  "agent": "foobot",
+  "rules": "User-agent: *\nDisallow: *.gif$\nDisallow: /example/\nAllow: /publications/\n\nUser-agent: foobot\nDisallow:/\nAllow:/example/page.html\nAllow:/example/allowed.gif\n\nUser-agent: barbot\nUser-agent: bazbot\nDisallow: /example/page.html\n\nUser-agent: quxbot\n",
+  "expected": {
+   "/example/page.html": true,
+   "/example/allowed.gif": true,
+   "/other": false,
+   "/": false
+  }
+ },
+ {
+  "name": "rfc 5.1 bazbot",
+  "agent": "bazbot",
+  "rules": "User-agent: *\nDisallow: *.gif$\nDisallow: /example/\nAllow: /publications/\n\nUser-agent: foobot\nDisallow:/\nAllow:/example/page.html\nAllow:/example/allowed.gif\n\nUser-agent: barbot\nUser-agent: bazbot\nDisallow: /example/page.html\n\nUser-agent: quxbot\n",
+  "expected": {
+   "/example/page.html": false,
+   "/a.gif": true,
+   "/example/x": true
+  }
+ },
+ {
+  "name": "rfc 5.1 quxbot",
+  "agent": "quxbot",
+  "rules": "User-agent: *\nDisallow: *.gif$\nDisallow: /example/\nAllow: /publications/\n\nUser-agent: foobot\nDisallow:/\nAllow:/example/page.html\nAllow:/example/allowed.gif\n\nUser-agent: barbot\nUser-agent: bazbot\nDisallow: /example/page.html\n\nUser-agent: quxbot\n",
+  "expected": {
+   "/example/page.html": true,
+   "/a.gif": true
+  }
+ },
+ {
+  "name": "rfc 5.2 longest",
+  "agent": "foobot",
+  "rules": "User-agent: foobot\nAllow: /example/page/\nDisallow: /example/page/disallowed.gif\n",
+  "expected": {
+   "/example/page/disallowed.gif": false,
+   "/example/page/x": true
+  }
+ },
+ {
+  "name": "longest, no first",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /a/\nAllow: /a/b/\n",
+  "expected": {
+   "/a/x": false,
+   "/a/b/x": true
+  }
+ },
+ {
+  "name": "tie goes to allow",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /page\nAllow: /page\n",
+  "expected": {
+   "/page": true
+  }
+ },
+ {
+  "name": "empty disallow",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow:\n",
+  "expected": {
+   "/x": true
+  }
+ },
+ {
+  "name": "all forbidden",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /\n",
+  "expected": {
+   "/": false,
+   "/x": false
+  }
+ },
+ {
+  "name": "empty file",
+  "agent": "me",
+  "rules": "",
+  "expected": {
+   "/x": true
+  }
+ },
+ {
+  "name": "no group for us",
+  "agent": "me",
+  "rules": "User-agent: other\nDisallow: /\n",
+  "expected": {
+   "/x": true
+  }
+ },
+ {
+  "name": "case of name",
+  "agent": "me",
+  "rules": "User-Agent: ME\nDisallow: /x\n",
+  "expected": {
+   "/x": false,
+   "/y": true
+  }
+ },
+ {
+  "name": "case of path",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /Foo\n",
+  "expected": {
+   "/Foo": false,
+   "/foo": true
+  }
+ },
+ {
+  "name": "groups are joined",
+  "agent": "me",
+  "rules": "User-agent: me\nDisallow: /a\n\nUser-agent: other\nDisallow: /b\n\nUser-agent: me\nDisallow: /c\n",
+  "expected": {
+   "/a": false,
+   "/b": true,
+   "/c": false
+  }
+ },
+ {
+  "name": "star groups are joined",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /a\n\nUser-agent: *\nDisallow: /c\n",
+  "expected": {
+   "/a": false,
+   "/c": false,
+   "/d": true
+  }
+ },
+ {
+  "name": "own group replaces star",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /\n\nUser-agent: me\nDisallow: /a\n",
+  "expected": {
+   "/a": false,
+   "/b": true
+  }
+ },
+ {
+  "name": "blank line inside",
+  "agent": "me",
+  "rules": "User-agent: *\n\nDisallow: /a\n\nDisallow: /b\n",
+  "expected": {
+   "/a": false,
+   "/b": false,
+   "/c": true
+  }
+ },
+ {
+  "name": "comments",
+  "agent": "me",
+  "rules": "User-agent: * # all\nDisallow: /a # not this\n# Disallow: /b\n",
+  "expected": {
+   "/a": false,
+   "/b": true
+  }
+ },
+ {
+  "name": "star in the middle",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /a/*/print\n",
+  "expected": {
+   "/a/b/print": false,
+   "/a/b/c/print2": false,
+   "/a/print": true
+  }
+ },
+ {
+  "name": "end sign",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /*.pdf$\n",
+  "expected": {
+   "/x.pdf": false,
+   "/x.pdf?a=1": true,
+   "/x.pdfs": true
+  }
+ },
+ {
+  "name": "query",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /*?\n",
+  "expected": {
+   "/a?b=1": false,
+   "/a": true
+  }
+ },
+ {
+  "name": "query prefix",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /search?q=\nAllow: /search\n",
+  "expected": {
+   "/search": true,
+   "/search?q=x": false,
+   "/search?p=x": true
+  }
+ },
+ {
+  "name": "percent letters",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /foo/bar/%62%61%7A\n",
+  "expected": {
+   "/foo/bar/baz": false,
+   "/foo/bar/x": true
+  }
+ },
+ {
+  "name": "non-ascii",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /foo/bar/\u30c4\n",
+  "expected": {
+   "/foo/bar/%E3%83%84": false,
+   "/foo/bar/x": true
+  }
+ },
+ {
+  "name": "windows line ends",
+  "agent": "me",
+  "rules": "User-agent: *\r\nDisallow: /a\r\nAllow: /a/b\r\n",
+  "expected": {
+   "/a": false,
+   "/a/b": true
+  }
+ },
+ {
+  "name": "byte order mark",
+  "agent": "me",
+  "rules": "\ufeffUser-agent: *\nDisallow: /a\n",
+  "expected": {
+   "/a": false,
+   "/b": true
+  }
+ },
+ {
+  "name": "other lines between",
+  "agent": "me",
+  "rules": "User-agent: *\nCrawl-delay: 5\nDisallow: /a\nSitemap: https://e.org/s.xml\nDisallow: /b\n",
+  "expected": {
+   "/a": false,
+   "/b": false,
+   "/c": true
+  }
+ },
+ {
+  "name": "sitemap splits nothing",
+  "agent": "me",
+  "rules": "User-agent: me\nSitemap: https://e.org/s.xml\nUser-agent: other\nDisallow: /a\n",
+  "expected": {
+   "/a": false,
+   "/b": true
+  }
+ },
+ {
+  "name": "lines before any group",
+  "agent": "me",
+  "rules": "Disallow: /a\nUser-agent: *\nDisallow: /b\n",
+  "expected": {
+   "/a": true,
+   "/b": false
+  }
+ },
+ {
+  "name": "robots.txt itself",
+  "agent": "me",
+  "rules": "User-agent: *\nDisallow: /\n",
+  "expected": {
+   "/robots.txt": true,
+   "/x": false
+  }
+ }
+]

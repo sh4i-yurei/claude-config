@@ -250,7 +250,10 @@ and 2 on `/crawl`, `/agent` and `/interact`. At zero credits, calls that cost cr
 HTTP 402 until the reset, because the free plan has no pay-as-you-go. A scrape costs 1 credit a
 page and a search 2 credits per 10 results, and each response reports its cost in `creditsUsed`.
 `GET https://api.firecrawl.dev/v2/team/credit-usage` returns the remaining and plan credits and
-costs nothing. The claude.ai Firecrawl connector spends from the same balance.
+costs nothing. The gateway goes by that figure: it asks at most every ten minutes, takes off what
+its own calls report, and stops at a reserve of 100 credits. When Firecrawl doesn't answer the
+question, the call goes ahead. The balance can be higher than the plan's 1,000, as on 2027-01-01,
+when 1,211 were left. The claude.ai Firecrawl connector spends from the same balance.
 Fuzzy Vaultwarden lookup finds both Firecrawl and Bright Data because the latter's notes mention
 Firecrawl. The gateway reads each key through `tools/vault_item.py`, which finds the one item
 with exactly that name. Read from `firecrawl/firecrawl-docs` (`billing.mdx`, `rate-limits.mdx`)
