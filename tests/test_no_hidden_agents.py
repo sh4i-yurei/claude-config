@@ -3,11 +3,11 @@
 import importlib.util
 import io
 import json
+import runpy
 import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-import runpy
 from unittest.mock import patch
 
 import pytest
