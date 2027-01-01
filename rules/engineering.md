@@ -82,6 +82,19 @@ context, and every later call pays for it again.
 
 It reads code, the vault, OpenRig's workspace and your scratch files, and holds back secrets.
 
+## Ask the web reader before you open a page
+
+In a Claude session, when you want an answer from the web and not the pages themselves, run
+`helper web-reader "<question>"`. A small session searches or reads the page and answers with
+quotes that a program has checked against it, so the long page stays out of your context. `helper`
+alone lists the helpers there are.
+
+- It takes about 40 seconds, so run it in the background and carry on.
+- The question goes to outside services. Put no secret and no private name in it.
+- "the laptop is busy, try again" and "it used its 16 turns without an answer" say nothing about
+  the page.
+- An address marked as one that no result has was never checked.
+
 ## Find code by what it does
 
 When you know what code does but not what it is called, run
