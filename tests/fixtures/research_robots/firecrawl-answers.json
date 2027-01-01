@@ -1,0 +1,73 @@
+{
+ "arxiv": {
+  "status": 200,
+  "body": {
+   "success": true,
+   "data": {
+    "rawHtml": "# robots.txt for http://arxiv.org/ and mirror sites http://*.arxiv.org/\n# Indiscriminate automated downloads from this site are not permitted\n# See also: http://arxiv.org/help/robots\n\nUser-agent: *\nCrawl-delay: 15\nAllow: /archive\nAllow: /year\nAllow: /list\nAllow: /abs\nAllow: /pdf\nAllow: /html\nAllow: /catchup\nDisallow: /user\nDisallow: /e-print\nDisallow: /src\nDisallow: /ps\nDisallow: /dvi\nDisallow: /cookies\nDisallow: /form\nDisallow: /find\nDisallow: /view\nDisallow: /ftp\nDisallow: /refs\nDisallow: /cits\nDisallow: /format\nDisallow: /PS_cache\nDisallow: /Stats\nDisallow: /seek-and-destroy\nDisallow: /Igno",
+    "metadata": {
+     "statusCode": 200,
+     "contentType": "text/plain; charset=utf-8",
+     "url": "https://arxiv.org/robots.txt",
+     "sourceURL": "https://arxiv.org/robots.txt",
+     "creditsUsed": 1
+    }
+   }
+  }
+ },
+ "none": {
+  "status": 200,
+  "body": {
+   "success": true,
+   "data": {
+    "rawHtml": "<!DOCTYPE html><html lang=\"en\"><head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"><style rel=\"stylesheet\" type=\"text/css\">@charset \"utf-8\";\r\n\r\nhtml { color-scheme: light dark; background: light-dark(rgb(238, 238, 238), rgb(34, 34, 34)); }\r\n\r\nbody { font: 16px / 1.6 system-ui, sans-serif; max-width: 26em; margin: auto; padding: 25vh 2em 2em; text-align: center; }</style><style rel=\"stylesheet\" type=\"text/css\">@charset \"utf-8\";\r\n\r\nsvg { display: block; margin: -2.75em auto 0px; opacity: 0.55; }\r\n\r\np + p { font-size: 0.875em; opacity: 0.6; }</style><link rel=\"icon\" href=\"dat",
+    "metadata": {
+     "statusCode": 404,
+     "contentType": "text/html; charset=utf-8",
+     "url": "https://example.com/robots.txt",
+     "sourceURL": "https://example.com/robots.txt",
+     "creditsUsed": 1
+    }
+   }
+  }
+ },
+ "python": {
+  "status": 200,
+  "body": {
+   "success": true,
+   "data": {
+    "rawHtml": "Sitemap: https://docs.python.org/sitemap.xml\n\n# Prevent development and old documentation from showing up in search results.\nUser-agent: *\nDisallow: /dev\nDisallow: /release\n\n# Disallow EOL versions\nDisallow: /2/\nDisallow: /2.0/\nDisallow: /2.1/\nDisallow: /2.2/\nDisallow: /2.3/\nDisallow: /2.4/\nDisallow: /2.5/\nDisallow: /2.6/\nDisallow: /2.7/\nDisallow: /3.0/\nDisallow: /3.1/\nDisallow: /3.2/\nDisallow: /3.3/\nDisallow: /3.4/\nDisallow: /3.5/\nDisallow: /3.6/\nDisallow: /3.7/\nDisallow: /3.8/\nDisallow: /3.9/\nDisallow: /3.10/\n",
+    "metadata": {
+     "statusCode": 200,
+     "contentType": "text/plain",
+     "url": "https://docs.python.org/robots.txt",
+     "sourceURL": "https://docs.python.org/robots.txt",
+     "creditsUsed": 1
+    }
+   }
+  }
+ },
+ "wiki": {
+  "status": 200,
+  "body": {
+   "success": true,
+   "data": {
+    "rawHtml": "\ufeff# robots.txt for http://www.wikipedia.org/ and friends\n#\n# Please note: There are a lot of pages on this site, and there are\n# some misbehaved spiders out there that go _way_ too fast. If you're\n# irresponsible, your access to the site may be blocked.\n#\n\n# Observed spamming large amounts of https://en.wikipedia.org/?curid=NNNNNN\n# and ignoring 429 ratelimit responses, claims to respect robots:\n# http://mj12bot.com/\nUser-agent: MJ12bot\nDisallow: /\n\n# advertising-related bots:\nUser-agent: Mediapartners-Google*\nDisallow: /\n\n# Wikipedia work bots:\nUser-agent: IsraBot\nDisallow:\n\nUser-agent: Orthog",
+    "metadata": {
+     "statusCode": 200,
+     "contentType": "text/plain; charset=utf-8",
+     "url": "https://en.wikipedia.org/robots.txt",
+     "sourceURL": "https://en.wikipedia.org/robots.txt",
+     "creditsUsed": 1
+    }
+   }
+  }
+ },
+ "reddit": {
+  "status": 403,
+  "body": {
+   "success": false,
+   "error": "We apologize for the inconvenience but we do not support this site. If you are part of an enterprise and want to have a further conversation about this, please contact our sales team here: https://www.firecrawl.dev/contact-sales"
+  }
+ }
+}

@@ -64,6 +64,13 @@ class GatewayTests(unittest.TestCase):
             patch.object(gw, "LOCK", self.lock),
             patch.object(gw, "public_address", return_value="140.82.112.6"),
             patch.object(gw, "credential", return_value="TEST_ONLY_SECRET"),
+            # How the balance is asked for is in test_research_balance.py.
+            patch.object(
+                gw,
+                "read_balance",
+                return_value=(1000, "2027-01-19T03:00:49.530Z"),
+                create=True,
+            ),
             patch.dict(os.environ, {"SECOND_BRAIN": str(self.vault)}),
         ]
         for change in self.patches:
@@ -288,7 +295,7 @@ class GatewayTests(unittest.TestCase):
                     0,
                 )
                 self.assertEqual(
-                    self.gateway_entry("api.firecrawl.dev")["window_used"], expected
+                    self.gateway_entry("api.firecrawl.dev")["balance"], 1000 - expected
                 )
 
     def test_gateway_passes_exact_provider_config_to_curl(self):
@@ -382,23 +389,6 @@ class GatewayTests(unittest.TestCase):
                     stderr, [f"[gw] REFUSED {host}: contact email is not configured"]
                 )
                 self.assertEqual(self.calls, [])
-
-    def test_firecrawl_cycle_and_authoritative_seed_match_account(self):
-        at = datetime(2026, 9, 26, 12, tzinfo=timezone.utc).timestamp()
-        provider = gw.load_config()["providers"]["api.firecrawl.dev"]
-        entry = {"window_used": 70, "window_end": at + 100}
-        gw.seed_window(entry, provider, at)
-        self.assertEqual(entry["window_used"], 211)
-        self.assertEqual(
-            datetime.fromtimestamp(entry["window_end"], timezone.utc),
-            datetime(2026, 10, 19, tzinfo=timezone.utc),
-        )
-        gw.seed_window(entry, provider, at)
-        self.assertEqual(entry["window_used"], 211)
-        self.assertEqual(
-            datetime.fromtimestamp(gw.window_end(at, provider), timezone.utc),
-            datetime(2026, 10, 19, tzinfo=timezone.utc),
-        )
 
     def fake_curl(self, command, *, input, capture_output, text, check):
         self.assertTrue(capture_output)
@@ -925,7 +915,7 @@ class GatewayTests(unittest.TestCase):
                     "[gw] REFUSED api.firecrawl.dev: error cooldown",
                 )
                 self.assertEqual(
-                    self.gateway_entry("api.firecrawl.dev")["window_used"], 5
+                    self.gateway_entry("api.firecrawl.dev")["balance"], 995
                 )
                 self.assertNotIn("targets", self.gateway_entry("api.firecrawl.dev"))
 
@@ -975,7 +965,7 @@ class GatewayTests(unittest.TestCase):
         )
         entry = self.gateway_entry("api.firecrawl.dev")
         self.assertEqual(entry["targets"]["example.org"]["errors"], 1)
-        self.assertEqual(entry["window_used"], 1)
+        self.assertEqual(entry["balance"], 999)
 
     def log_records(self):
         path = next((self.vault / "70_Research" / "_log").glob("*.jsonl"))
@@ -1610,13 +1600,14 @@ class GatewayTests(unittest.TestCase):
             saved["sha256"], hashlib.sha256(self.body_bytes[: limit + 1]).hexdigest()
         )
 
-    def test_request_provider_cost_adds_to_unexpired_window(self):
+    def test_request_provider_cost_comes_off_the_saved_balance(self):
         instant = 2_000_000_000.0
         self.expect_key = True
         self.rate_headers = False
         self.body_bytes = b'{"creditsUsed":2}'
         self.put_entry(
-            {"window_used": 7, "window_end": instant + 100}, "api.firecrawl.dev"
+            {"balance": 700, "balance_end": "x", "balance_at": instant - 1},
+            "api.firecrawl.dev",
         )
         with patch.object(gw.time, "time", return_value=instant):
             code, stdout, stderr = self.observed_request(
@@ -1631,29 +1622,7 @@ class GatewayTests(unittest.TestCase):
             ],
         )
         self.assertEqual(stderr, [])
-        self.assertEqual(self.saved_entry("api.firecrawl.dev")["window_used"], 9)
-
-    def test_request_seeds_provider_window_before_snapshot_expires(self):
-        instant = datetime(2026, 9, 26, 12, tzinfo=timezone.utc).timestamp()
-        self.rate_headers = False
-        with patch.object(gw.time, "time", return_value=instant):
-            code, stdout, stderr = self.observed_request(
-                "https://api.firecrawl.dev/v2/search"
-            )
-        self.assertEqual(code, 0)
-        self.assertEqual(
-            stdout,
-            [
-                "[gw] api.firecrawl.dev attempt 1 HTTP 200 0.20s",
-                "[gw] requests made: 1",
-            ],
-        )
-        self.assertEqual(stderr, [])
-        entry = self.saved_entry("api.firecrawl.dev")
-        self.assertEqual(entry["window_used"], 212)
-        self.assertEqual(
-            entry["window_end"], datetime(2026, 10, 19, tzinfo=timezone.utc).timestamp()
-        )
+        self.assertEqual(self.saved_entry("api.firecrawl.dev")["balance"], 698)
 
     def test_request_status_200_300_and_301_duration_boundary(self):
         for index, (status, expected_duration) in enumerate(
@@ -2017,8 +1986,9 @@ class GatewayTests(unittest.TestCase):
                 {
                     "api.github.com": {"remaining": 4000.0},
                     "api.firecrawl.dev": {
-                        "window_used": 37,
-                        "window_end": 4_000_000_000,
+                        "balance": 963,
+                        "balance_end": "2027-01-19T03:00:49.530Z",
+                        "balance_at": 1_798_761_600,
                     },
                 }
             )
@@ -2040,8 +2010,9 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("api.github.com: today=1 month=2", output.getvalue())
         self.assertIn("remaining=4000.0 margin=10%", output.getvalue())
         self.assertIn(
-            "api.firecrawl.dev: today=0 month=0 remaining=unknown margin=10% "
-            "local_used=37/1000 local_remaining=963 local_margin=100",
+            "api.firecrawl.dev: today=0 month=0 remaining=963 margin=10% "
+            "reserve=100 read=2027-01-01T00:00:00Z "
+            "period_end=2027-01-19T03:00:49.530Z\n",
             output.getvalue(),
         )
         self.assertIn("crt.sh: today=0 month=0", output.getvalue())
