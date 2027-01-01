@@ -60,6 +60,8 @@ class Report:
 
     reading: Reading | None
     moves_filed: frozenset
+    # The sender's time when it sent this.
+    sent_at: datetime
 
 
 def parse(body):
@@ -75,9 +77,13 @@ def parse(body):
         raise ReportError("version")
     if type(report["version"]) is not int or report["version"] != VERSION:
         raise OtherVersion
-    whole(report, "", ("version", "reading", "moves_filed"))
+    whole(report, "", ("version", "sent_at", "reading", "moves_filed"))
+    sent_at = time_of(report["sent_at"], "sent_at")
     reading = None if report["reading"] is None else reading_of(report["reading"])
-    return Report(reading, frozenset(texts(report["moves_filed"], "moves_filed")))
+    if reading and reading.read_at > sent_at:
+        raise ReportError("reading.read_at")
+    moves_filed = frozenset(texts(report["moves_filed"], "moves_filed"))
+    return Report(reading, moves_filed, sent_at)
 
 
 def reading_of(value):
