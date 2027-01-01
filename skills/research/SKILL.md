@@ -37,6 +37,10 @@ under `_lookups` or the topic's `sources/raw`. Never handle a credential or make
 request. Built-in web search or fetch is a fallback only when `lookup.py search` or `page` cannot
 do the job; record the reason and source when that fallback is used.
 
+`lookup.py page` reads a site's `robots.txt` first, at most once a day for each site and for 1
+credit. When that file forbids the page, or can't be read, the lookup stops and says so. Don't
+fetch that page another way; look for the same fact in another source.
+
 ## Plan the question
 
 Read `known-apis.md` in full before writing a survey or deep plan. Apply the version that existed

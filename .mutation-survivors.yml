@@ -25,29 +25,29 @@
   reason: Nothing changes the tracked data after the merge, so a shallow copy of the tracked list changes no output.
 - mutant: tools.setup.x_main__mutmut_76
   reason: None is false like False, so json.dumps still writes non-ASCII characters as they are.
-- mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_3
-  reason: firecrawl_page_cacheable reads only the attempt's status, and remote_json sets that status from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_4
-  reason: firecrawl_page_cacheable reads only the attempt's status, and remote_json sets that status from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_6
-  reason: firecrawl_page_cacheable reads only the attempt's status, and remote_json sets that status from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_12
-  reason: firecrawl_page_cacheable reads only the attempt's status, and remote_json sets that status from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_13
-  reason: firecrawl_page_cacheable reads only the attempt's status, and remote_json sets that status from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_14
-  reason: firecrawl_page_cacheable reads only the attempt's status, and remote_json sets that status from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_15
-  reason: firecrawl_page_cacheable reads only the attempt's status, and remote_json sets that status from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_16
-  reason: firecrawl_page_cacheable reads only the attempt's status, and remote_json sets that status from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_firecrawl_page_cacheable__mutmut_17
-  reason: firecrawl_page_cacheable reads only the attempt's status, and remote_json sets that status from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_page_lookup__mutmut_84
+- mutant: skills.research.scripts.lookup.x_gateway_response__mutmut_62
+  reason: Python reads UTF-8 and utf-8 as the same encoding.
+- mutant: skills.research.scripts.lookup.x_gateway_response__mutmut_143
+  reason: Python reads UTF-8 and utf-8 as the same encoding.
+- mutant: skills.research.scripts.lookup.x_gateway_response__mutmut_132
+  reason: the temporary file is renamed over the answer at once, so its ending is never seen; only a test pinning it could tell them apart.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_3
+  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_4
+  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_6
+  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_12
+  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_13
+  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_14
+  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
+- mutant: skills.research.scripts.lookup.x_page_lookup__mutmut_118
   reason: normalize_url has already refused a URL without a hostname, so the empty-string fallback is never reached.
-- mutant: skills.research.scripts.lookup.x_page_lookup__mutmut_342
+- mutant: skills.research.scripts.lookup.x_page_lookup__mutmut_432
   reason: remote_text already marks an HTTP 300 reply as an error, and the page-text check changes only a found or not-found attempt, so admitting 300 changes nothing.
-- mutant: skills.research.scripts.lookup.x_page_lookup__mutmut_343
+- mutant: skills.research.scripts.lookup.x_page_lookup__mutmut_433
   reason: remote_text already marks an HTTP 300 reply as an error, and the page-text check changes only a found or not-found attempt, so admitting 300 changes nothing.
 - mutant: tools.secret_load.x__source__mutmut_7
   reason: UTF-8 and utf-8 are aliases for the same Python codec; decoding and every command result agree.
@@ -590,61 +590,57 @@
     When rtk test's words are exactly ( and ), stripping them leaves no command and keeping them leaves the program (, which the guard doesn't judge, so both give the same decision.
 - mutant: skills.research.scripts.gw.x_target_site__mutmut_47
   reason: urlsplit lowercases the hostname, so it never ends in X, and stripping X and dot strips only the dots the code strips.
-- mutant: skills.research.scripts.gw.x_request__mutmut_85
+- mutant: skills.research.scripts.gw.x_request__mutmut_79
   reason: with no target, the lookup is of a key the gateway never writes, because it records per-target streaks only for a truthy target, so it returns the same empty entry.
-- mutant: skills.research.scripts.gw.x_request__mutmut_139
+- mutant: skills.research.scripts.gw.x_request__mutmut_133
   reason: the gateway writes count whenever it writes today's day, so the default is never read.
-- mutant: skills.research.scripts.gw.x_request__mutmut_141
+- mutant: skills.research.scripts.gw.x_request__mutmut_135
   reason: the gateway writes count whenever it writes today's day, so the default is never read.
-- mutant: skills.research.scripts.gw.x_request__mutmut_144
+- mutant: skills.research.scripts.gw.x_request__mutmut_138
   reason: the gateway writes count whenever it writes today's day, so the default is never read.
-- mutant: skills.research.scripts.gw.x_request__mutmut_240
-  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
-- mutant: skills.research.scripts.gw.x_request__mutmut_241
-  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
-- mutant: skills.research.scripts.gw.x_request__mutmut_242
-  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
-- mutant: skills.research.scripts.gw.x_request__mutmut_243
-  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
-- mutant: skills.research.scripts.gw.x_request__mutmut_244
-  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
-- mutant: skills.research.scripts.gw.x_request__mutmut_245
-  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
-- mutant: skills.research.scripts.gw.x_request__mutmut_246
-  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
 - mutant: skills.research.scripts.gw.x_request__mutmut_249
   reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
 - mutant: skills.research.scripts.gw.x_request__mutmut_250
   reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
 - mutant: skills.research.scripts.gw.x_request__mutmut_251
   reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
-- mutant: skills.research.scripts.gw.x_request__mutmut_276
+- mutant: skills.research.scripts.gw.x_request__mutmut_252
+  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
+- mutant: skills.research.scripts.gw.x_request__mutmut_253
+  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
+- mutant: skills.research.scripts.gw.x_request__mutmut_254
+  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
+- mutant: skills.research.scripts.gw.x_request__mutmut_255
+  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
+- mutant: skills.research.scripts.gw.x_request__mutmut_258
+  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
+- mutant: skills.research.scripts.gw.x_request__mutmut_259
+  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
+- mutant: skills.research.scripts.gw.x_request__mutmut_260
+  reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
+- mutant: skills.research.scripts.gw.x_request__mutmut_285
   reason: the attempt loop runs at least once and overwrites these before they are read, and it breaks when attempts equals max_attempts.
 - mutant: skills.research.scripts.gw.x_request__mutmut_10
   reason: normalize_url refuses a URL without a hostname before host is computed, so the empty-string fallback is never reached.
-- mutant: skills.research.scripts.gw.x_request__mutmut_256
+- mutant: skills.research.scripts.gw.x_request__mutmut_265
   reason: private names and a flag read only for truth; only a test pinning them could tell them apart.
-- mutant: skills.research.scripts.gw.x_request__mutmut_257
+- mutant: skills.research.scripts.gw.x_request__mutmut_266
   reason: private names and a flag read only for truth; only a test pinning them could tell them apart.
-- mutant: skills.research.scripts.gw.x_request__mutmut_261
+- mutant: skills.research.scripts.gw.x_request__mutmut_270
   reason: private names and a flag read only for truth; only a test pinning them could tell them apart.
-- mutant: skills.research.scripts.gw.x_request__mutmut_262
+- mutant: skills.research.scripts.gw.x_request__mutmut_271
   reason: private names and a flag read only for truth; only a test pinning them could tell them apart.
-- mutant: skills.research.scripts.gw.x_request__mutmut_371
-  reason: private names and a flag read only for truth; only a test pinning them could tell them apart.
-- mutant: skills.research.scripts.gw.x_request__mutmut_458
+- mutant: skills.research.scripts.gw.x_request__mutmut_467
   reason: write_envelope reads body_size only when body_omitted is set.
-- mutant: skills.research.scripts.gw.x_request__mutmut_474
-  reason: finished is a current epoch time, so 0 and 1 are both earlier.
-- mutant: skills.research.scripts.gw.x_request__mutmut_653
+- mutant: skills.research.scripts.gw.x_request__mutmut_631
   reason: the comparison runs only when the provider names its own error header, so this default is never read.
-- mutant: skills.research.scripts.gw.x_request__mutmut_655
+- mutant: skills.research.scripts.gw.x_request__mutmut_633
   reason: the comparison runs only when the provider names its own error header, so this default is never read.
-- mutant: skills.research.scripts.gw.x_request__mutmut_658
+- mutant: skills.research.scripts.gw.x_request__mutmut_636
   reason: the comparison runs only when the provider names its own error header, so this default is never read.
-- mutant: skills.research.scripts.gw.x_request__mutmut_784
+- mutant: skills.research.scripts.gw.x_request__mutmut_762
   reason: write_envelope falls back to the same configured max_body_bytes.
-- mutant: skills.research.scripts.gw.x_request__mutmut_796
+- mutant: skills.research.scripts.gw.x_request__mutmut_774
   reason: write_envelope falls back to the same configured max_body_bytes.
 - mutant: hooks.research-gate.x_main__mutmut_8
   reason: A missing or empty tool name falls through to allow, and XXXX is neither a fetch tool nor a gated search tool, so it is allowed the same way.

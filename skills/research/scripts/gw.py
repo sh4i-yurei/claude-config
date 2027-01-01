@@ -446,16 +446,6 @@ def target_site(args: list[str]) -> str | None:
 
 
 def window_end(at: float, provider: dict) -> float:
-    if isinstance(provider.get("window_cycle_day"), int):
-        date = datetime.fromtimestamp(at, timezone.utc)
-        day = provider["window_cycle_day"]
-        if date.day < day:
-            year, month = date.year, date.month
-        else:
-            year, month = (
-                (date.year + 1, 1) if date.month == 12 else (date.year, date.month + 1)
-            )
-        return datetime(year, month, day, tzinfo=timezone.utc).timestamp()
     if provider.get("window_calendar") == "month":
         date = datetime.fromtimestamp(at, timezone.utc)
         year, month = (
@@ -463,24 +453,6 @@ def window_end(at: float, provider: dict) -> float:
         )
         return datetime(year, month, 1, tzinfo=timezone.utc).timestamp()
     return at + provider.get("window_seconds", 0)
-
-
-def seed_window(entry: dict, provider: dict, at: float) -> None:
-    """Apply a dated authoritative usage snapshot once, without double counting."""
-    end_value = provider.get("window_initial_end")
-    initial_used = provider.get("window_initial_used")
-    if not isinstance(end_value, str) or not isinstance(initial_used, int):
-        return
-    try:
-        end = datetime.fromisoformat(end_value.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return
-    if at >= end or entry.get("window_seed_end") == end:
-        return
-    current = entry.get("window_used", 0) if entry.get("window_end", 0) > at else 0
-    entry["window_used"] = max(current, initial_used)
-    entry["window_end"] = end
-    entry["window_seed_end"] = end
 
 
 def margin_refusal(entry: dict, provider: dict, margin: float, at: float) -> str | None:
@@ -513,6 +485,129 @@ def margin_refusal(entry: dict, provider: dict, margin: float, at: float) -> str
     return None
 
 
+def read_balance(
+    provider: dict, config: dict, host: str, address: str
+) -> tuple[int, str] | None:
+    """Ask a provider for its remaining credits and the end of the period, for free."""
+    settings = config["gateway"]
+    url = provider["balance_url"]
+    status, duration, balance = 0, 0.0, None
+    try:
+        curl_input = request_config(url, provider, config)
+    except (OSError, ValueError):
+        return None
+    try:
+        result = subprocess.run(
+            [
+                CURL,
+                "-q",
+                "--silent",
+                "--connect-timeout",
+                str(settings["connect_timeout_s"]),
+                "--max-time",
+                str(provider["balance_timeout_s"]),
+                "--proto",
+                "=https",
+                "--noproxy",
+                "*",
+                "--resolve",
+                f"{host}:443:{address}",
+                "--max-filesize",
+                str(settings["max_body_bytes"]),
+                "--write-out",
+                "\n%{http_code} %{time_total}",
+                "--config",
+                "-",
+            ],
+            input=curl_input,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        result = None
+    if result is not None:
+        body, _separator, measured = result.stdout.rpartition("\n")
+        try:
+            status, duration = int(measured.split()[0]), float(measured.split()[1])
+            data = json.loads(body)["data"]
+            remaining, end = data["remainingCredits"], data["billingPeriodEnd"]
+            if (
+                result.returncode == 0
+                and status == 200
+                and type(remaining) is int
+                and isinstance(end, str)
+            ):
+                balance = remaining, end
+        except (IndexError, KeyError, TypeError, ValueError):
+            pass
+    append_log(
+        {
+            "ts": now_utc().isoformat().replace("+00:00", "Z"),
+            "via": "gw",
+            "host": host,
+            "url": url,
+            "status": status,
+            "duration_s": duration,
+            "attempt": 1,
+            "run": os.environ.get("RESEARCH_RUN"),
+            "repo": repository_name(),
+            "archive": None,
+        },
+        lock_held=True,
+    )
+    return balance
+
+
+def balance_refusal(
+    entry: dict, provider: dict, config: dict, host: str, address: str, at: float
+) -> str | None:
+    """Refuse at the reserve, by the provider's own figure and never by an old one."""
+    if not provider.get("balance_url"):
+        return None
+    for field in ("window_used", "window_end", "window_seed_end"):
+        entry.pop(field, None)
+    reserve = provider["balance_reserve"]
+    if (
+        "balance" not in entry
+        or not 0 <= at - entry["balance_at"] < provider["balance_seconds"]
+        or entry["balance"] <= reserve
+    ):
+        reading = read_balance(provider, config, host, address)
+        if reading is None:
+            for field in ("balance", "balance_end", "balance_at"):
+                entry.pop(field, None)
+            print(
+                f"[gw] {host}: balance unknown, so the request goes ahead",
+                file=sys.stderr,
+            )
+            return None
+        entry["balance"], entry["balance_end"] = reading
+        entry["balance_at"] = at
+    if entry["balance"] > reserve:
+        return None
+    return (
+        f"{entry['balance']} credits left and {reserve} are kept in reserve; "
+        f"the period ends {entry['balance_end']}"
+    )
+
+
+def count_use(
+    entry: dict, provider: dict, host: str, body: bytes, code: int, at: float
+) -> None:
+    """Take one request off the provider's own balance, or add it to our count."""
+    if provider.get("balance_url"):
+        if "balance" in entry:
+            entry["balance"] -= request_cost(host, body)
+        return
+    if entry.get("window_end", 0) <= at:
+        entry["window_end"] = window_end(at, provider)
+        entry["window_used"] = 0
+    if not provider.get("bills_only_success") or 200 <= code < 300:
+        entry["window_used"] = entry.get("window_used", 0) + 1
+
+
 def save_state(state: dict, path: Path | None = None) -> None:
     path = path or STATE
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -541,7 +636,6 @@ def request(out: Path, url: str, args: list[str], method: str) -> int:
         state = json.loads(STATE.read_text()) if STATE.exists() else {}
         entry = state.get(host, {})
         at = time.time()
-        seed_window(entry, provider, at)
         if (
             entry.get("errors", 0) >= settings["error_streak"]
             and at - entry.get("end", 0) < settings["error_cooldown_s"]
@@ -566,8 +660,12 @@ def request(out: Path, url: str, args: list[str], method: str) -> int:
         ):
             print(f"[gw] REFUSED {host}: daily cap", file=sys.stderr)
             return 3
-        refusal = margin_refusal(entry, provider, settings["margin"], at)
+        refusal = margin_refusal(
+            entry, provider, settings["margin"], at
+        ) or balance_refusal(entry, provider, config, host, address, at)
         if refusal:
+            state[host] = entry
+            save_state(state)
             print(f"[gw] REFUSED {host}: {refusal}", file=sys.stderr)
             return 4
         try:
@@ -690,13 +788,7 @@ def request(out: Path, url: str, args: list[str], method: str) -> int:
                     body_size = None
                 finished = time.time()
                 rate_headers(final_headers, entry, finished, provider)
-                if entry.get("window_end", 0) <= finished:
-                    entry["window_end"] = window_end(finished, provider)
-                    entry["window_used"] = 0
-                if not provider.get("bills_only_success") or 200 <= curl_code < 300:
-                    entry["window_used"] = entry.get("window_used", 0) + request_cost(
-                        host, body
-                    )
+                count_use(entry, provider, host, body, curl_code, finished)
                 entry["count"] += 1
                 append_log(
                     {
@@ -845,12 +937,19 @@ def usage() -> int:
     for host in sorted(set(config["providers"]) | set(counts) | set(state)):
         entry = dict(state.get(host, {}))
         provider = config["providers"].get(host, {})
-        seed_window(entry, provider, time.time())
         margin = config["gateway"]["margin"]
         remaining = entry.get("remaining", entry.get("remaining_usd", "unknown"))
         if "remaining_usd" in entry and "remaining" not in entry:
             remaining = f"${remaining}"
         quota_details = []
+        if "balance" in entry:
+            remaining = entry["balance"]
+            read_at = datetime.fromtimestamp(entry["balance_at"], timezone.utc)
+            quota_details.append(
+                f"reserve={provider.get('balance_reserve')} "
+                f"read={read_at:%Y-%m-%dT%H:%M:%SZ} "
+                f"period_end={entry['balance_end']}"
+            )
         if isinstance(entry.get("limit"), (int, float)):
             quota_details.append(f"reported_margin={entry['limit'] * margin:g}")
         if isinstance(entry.get("remaining_usd"), (int, float)) and isinstance(
