@@ -4,6 +4,7 @@ import importlib
 import json
 import os
 import re
+import runpy
 import signal
 import subprocess
 import sys
@@ -99,19 +100,36 @@ def served(handler, **state):
     return server
 
 
+def load(patch, *names):
+    """Import the tools anew, under their bare names too; return the last one.
+
+    An import also sets an attribute of the package, which `sys.modules` doesn't cover. Each
+    place is set first and then emptied, so that undoing the patch leaves it as it was.
+    """
+    package = importlib.import_module("tools.workflow")
+    for name in names:
+        full = f"tools.workflow.{name}"
+        for place in (name, full):
+            patch.setitem(sys.modules, place, None)
+            patch.delitem(sys.modules, place)
+        patch.setattr(package, name, None, raising=False)
+        patch.delattr(package, name)
+        module = importlib.import_module(full)
+        patch.setitem(sys.modules, name, module)
+    return module
+
+
 @pytest.fixture
 def program(queue, monkeypatch):  # noqa: F811
     assert PROGRAM.exists(), "there is no boards_send.py"
     # As in test_boards_serve.py: a mutation run credits these tests with the package's modules.
     monkeypatch.syspath_prepend(str(WORKFLOW))
-    from tools.workflow import config
+    # The settings module that `queue` points at its own folder. The package's attribute can be
+    # another one, which an earlier test imported anew.
+    from test_boards import config
 
     monkeypatch.setitem(sys.modules, "config", config)
-    for name in ("board_report", "boards", "boards_send"):
-        monkeypatch.delitem(sys.modules, f"tools.workflow.{name}", raising=False)
-        module = importlib.import_module(f"tools.workflow.{name}")
-        monkeypatch.setitem(sys.modules, name, module)
-    return module
+    return load(monkeypatch, "board_report", "boards", "boards_send")
 
 
 class Laptop:
@@ -771,7 +789,7 @@ def test_12_work_is_made_changed_and_finished_on_the_board(
     tmp_path,
 ):
     monkeypatch.setattr("time.sleep", lambda seconds: None)
-    serve = importlib.import_module("tools.workflow.boards_serve")
+    serve = load(monkeypatch, "issue", "board_write", "boards_serve")
     folder = tmp_path / "service"
     folder.mkdir()
     (folder / "token").write_text("github-secret")
@@ -1067,6 +1085,14 @@ def test_11_a_mistake_in_workflow_toml_ends_it(program, laptop, capsys):
     assert capsys.readouterr().err == "boards_send: workflow.toml: missing\n"
 
 
+def test_11_it_runs_as_a_program_in_this_process(program, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["boards_send.py", "--settings", "/nowhere"])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(PROGRAM), run_name="__main__")
+    assert stopped.value.code == 2
+    assert capsys.readouterr().err.startswith("boards_send: /nowhere: ")
+
+
 def test_11_it_says_how_it_is_started(program, capsys):
     with pytest.raises(SystemExit) as ended:
         program.main(["--help"])
@@ -1115,3 +1141,24 @@ def test_11_main_runs_until_a_signal(laptop, monkeypatch, name):
         "RIGGED_SESSION_NAME",
         "RIGGED_NODE_ID",
     }
+
+
+def test_loading_the_tools_leaves_nothing_behind(queue, monkeypatch):  # noqa: F811
+    monkeypatch.syspath_prepend(str(WORKFLOW))
+    package = importlib.import_module("tools.workflow")
+    names = ("board_report", "boards", "boards_send", "issue", "board_write")
+
+    def state():
+        return [
+            (
+                sys.modules.get(name),
+                sys.modules.get(f"tools.workflow.{name}"),
+                getattr(package, name, None),
+            )
+            for name in names
+        ]
+
+    before = state()
+    with pytest.MonkeyPatch.context() as patch:
+        load(patch, *names)
+    assert state() == before
