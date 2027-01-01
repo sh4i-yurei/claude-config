@@ -49,6 +49,24 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
   `GET /healthz` says whether it works. It never reads the queue. It holds the GitHub token, and
   accepts a report only from a sender that shows a second token of its own. `boards.py write`
   leaves a board's title and header alone.
+
+  `boards_send.py --settings <file>` runs on the machine with OpenRig and reports its queue to
+  that service; no unit starts it yet. It follows OpenRig's events and reads the queue 2 seconds
+  after the last one, at the latest 10 seconds after the first, and every 15 minutes without any.
+  Readings begin at least 10 seconds apart, and a failed one is tried again a minute later. It
+  reports after each reading and once a minute, only while it hears OpenRig's events, and sends
+  the last good reading when a newer one can't be made. It counts a reading only from the daemon
+  whose id is in its settings. It writes no board and no queue row, keeps nothing on disk, and
+  logs no token and no text of the work. It runs until SIGTERM or SIGINT. The settings file is
+  TOML, with every setting required but the last:
+
+  ```toml
+  service = "https://boards.example.ts.net"  # or http on this machine
+  sender_token_file = "/path/to/the/token"   # read anew for each report
+  daemon = "http://127.0.0.1:7433"           # OpenRig, on this machine only
+  daemon_id = "<selfHostId from the daemon's /healthz>"
+  everything_on = "Disposable"               # every card as a draft on this one board
+  ```
 - `telemetry/`: a Podman Quadlet unit and an OpenTelemetry Collector config that keep Claude
   Code's `skill_activated` events, and nothing else, in one local file. See
   [Skill telemetry](#skill-telemetry).

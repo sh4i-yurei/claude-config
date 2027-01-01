@@ -907,3 +907,14 @@ def test_36_a_mapping_that_is_not_owner_and_name_gives_no_board(queue, show):
     queue.add(*alpha(), "issue:tool-1")
 
     assert "  q1: no board for issue tool-1: Summary 1\n" in show()[1]
+
+
+def test_a_rig_that_gives_no_answer_is_a_queue_that_cannot_be_read(
+    queue, boards, monkeypatch
+):
+    assert getattr(boards(), "RIG_SECONDS", None) == 60
+    monkeypatch.setattr(boards(), "RIG_SECONDS", 0.2)
+    (queue.folder / "rig").write_text("#!/bin/sh\nexec sleep 30\n")
+
+    with pytest.raises(boards().QueueError, match="no answer within 0.2 seconds"):
+        boards().read_queue()
