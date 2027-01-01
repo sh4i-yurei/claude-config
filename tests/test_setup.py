@@ -575,7 +575,7 @@ def test_tracked_file_and_documentation():
         sum(
             len(group["hooks"]) for groups in data["hooks"].values() for group in groups
         )
-        == 13
+        == 14
     )
     for groups in data["hooks"].values():
         for group in groups:
