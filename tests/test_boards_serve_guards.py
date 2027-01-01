@@ -728,6 +728,7 @@ def test_19_a_fault_in_the_plan_counts(writer, github, monkeypatch):
         writer.program.board_write, "make_plan", lambda *args, **options: 1 / 0
     )
     lasting(writer, card())
+    assert health(writer) == fails("no board can be written")
     quiet(writer, 20)
     assert health(writer) == fails("no board can be written")
 
