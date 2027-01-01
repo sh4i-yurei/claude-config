@@ -429,6 +429,20 @@ class VaultItemCreateTests(unittest.TestCase):
             (1, "", "vault-item-create: the created item could not be confirmed\n"),
         )
 
+    def test_timeout_stops_create_before_any_write(self):
+        link = self.root / "bin/bw"
+        link.unlink()
+        link.write_text("#!/bin/sh\nprintf 'PLANTED_SECRET\\n'\nexec sleep 5\n")
+        link.chmod(0o700)
+        with patch.object(vault_item, "BW_TIMEOUT_SECONDS", 0.5, create=True):
+            outcome = self.run_command("x")
+        self.assertEqual(
+            outcome,
+            (1, "", "vault-item-create: bw sync failed: no answer in 0.5 seconds\n"),
+        )
+        self.assertEqual(self.server.read_text(), "[]")
+        self.assertEqual(self.creates(), [])
+
     def test_locked_and_no_container(self):
         (self.root / "bw-session").unlink()
         self.assertEqual(

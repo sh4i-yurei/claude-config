@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
@@ -57,6 +58,61 @@ class LookupTests(unittest.TestCase):
         environment.pop("BW_SESSION", None)
         environment.pop("BW_NOINTERACTION", None)
         return calls, environment
+
+    def hanging_program(self, name):
+        folder = self.root / name
+        folder.mkdir()
+        program = folder / name
+        program.write_text("#!/bin/sh\nprintf 'PLANTED_SECRET\\n'\nexec sleep 5\n")
+        program.chmod(0o700)
+        return folder, program
+
+    def test_bw_status_timeout_makes_all_items_unavailable(self):
+        folder, _ = self.hanging_program("bw")
+        config = {
+            "providers": {
+                "one": {"key_item": "First key"},
+                "two": {"key_item": "Second key"},
+            }
+        }
+        environment = {**os.environ, "PATH": f"{folder}:/usr/bin"}
+        with (
+            mock.patch.dict(os.environ, environment, clear=True),
+            mock.patch.object(lookup, "session_token", return_value="dummy-session"),
+            mock.patch.object(lookup, "BW_STATUS_TIMEOUT_SECONDS", 0.5, create=True),
+            mock.patch.object(lookup, "credential") as read,
+        ):
+            started = time.monotonic()
+            actual = lookup.credential_statuses(config)
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual(
+            actual,
+            (
+                False,
+                {
+                    "First key": {"available": False, "reason": "session unavailable"},
+                    "Second key": {"available": False, "reason": "session unavailable"},
+                },
+            ),
+        )
+        read.assert_not_called()
+
+    def test_help_timeout_counts_as_no_output(self):
+        folder, _ = self.hanging_program("tool")
+        man = folder / "man"
+        man.write_text("#!/bin/sh\nexit 1\n")
+        man.chmod(0o700)
+        with (
+            mock.patch.dict(
+                os.environ, {**os.environ, "PATH": f"{folder}:/usr/bin"}, clear=True
+            ),
+            mock.patch.object(lookup, "HELP_TIMEOUT_SECONDS", 0.5, create=True),
+        ):
+            started = time.monotonic()
+            actual = lookup.help_lookup(["tool"])
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual(actual["status"], "error")
+        self.assertEqual(actual["tried"][-1]["status"], "error")
 
     def response(
         self,
@@ -2491,6 +2547,124 @@ class LookupTests(unittest.TestCase):
             outcome = lookup.help_lookup(["tool"])
         self.assertEqual(outcome["status"], "found")
         self.assertEqual(outcome["answer"]["lines"], ["fallback help"])
+
+    def help_result_of(self, arguments, **programs):
+        """help_lookup's whole result with only these programs on PATH."""
+        folder = Path(tempfile.mkdtemp(dir=self.root))
+        for name, script in programs.items():
+            program = folder / name
+            program.write_text(f"#!/bin/sh\n{script}\n")
+            program.chmod(0o700)
+        with (
+            mock.patch.dict(os.environ, {"PATH": str(folder)}),
+            mock.patch.object(lookup, "timestamp", return_value="now"),
+        ):
+            return lookup.help_lookup(arguments)
+
+    def help_result(self, status, tried, lines=None, source=None):
+        return {
+            "kind": "help",
+            "query": {"command": "tool"},
+            "status": status,
+            "answer": None if lines is None else {"lines": lines},
+            "source": None
+            if source is None
+            else {
+                "name": source,
+                "url": "command:tool",
+                "retrieved": "now",
+                "archive": None,
+            },
+            "cached": False,
+            "tried": [
+                {"source": name, "status": state, "http": None} for name, state in tried
+            ],
+        }
+
+    def test_help_refuses_a_path_as_the_command_name(self):
+        with self.assertRaises(lookup.BadArguments) as caught:
+            lookup.help_lookup(["../tool"])
+        self.assertEqual(
+            str(caught.exception),
+            "help needs one command name containing only letters, digits, ._+-",
+        )
+
+    def test_help_for_a_program_that_is_not_on_path(self):
+        self.assertEqual(
+            self.help_result_of(["tool"]),
+            self.help_result("not found", [("PATH", "not found")]),
+        )
+
+    def test_help_answers_from_the_manual_page(self):
+        self.assertEqual(
+            self.help_result_of(["tool"], man='printf "%s\\n" "$*"', tool="exit 0"),
+            self.help_result("found", [("man", "found")], ["-P cat tool"], "man"),
+        )
+
+    def test_help_asks_the_program_when_there_is_no_manual_page(self):
+        manuals = {
+            "man fails": {"man": "echo a page\nexit 2"},
+            "man prints nothing": {"man": "exit 0"},
+            "no man": {},
+        }
+        for name, programs in manuals.items():
+            with self.subTest(name):
+                self.assertEqual(
+                    self.help_result_of(
+                        ["tool"], tool='printf "%s\\n" "$*"\nexit 3', **programs
+                    ),
+                    self.help_result(
+                        "found",
+                        [("man", "not found"), ("tool --help", "found")],
+                        ["--help"],
+                        "tool --help",
+                    ),
+                )
+
+    def test_help_for_a_program_that_prints_nothing(self):
+        self.assertEqual(
+            self.help_result_of(["tool"], tool="exit 0"),
+            self.help_result(
+                "error", [("man", "not found"), ("tool --help", "error")]
+            ),
+        )
+
+    def test_help_keeps_the_first_200_lines(self):
+        script = 'i=1\nwhile [ "$i" -le 250 ]; do echo "$i"; i=$((i + 1)); done'
+        self.assertEqual(
+            self.help_result_of(["tool"], tool=script),
+            self.help_result(
+                "found",
+                [("man", "not found"), ("tool --help", "found")],
+                [str(number) for number in range(1, 201)],
+                "tool --help",
+            ),
+        )
+
+    def test_help_gives_the_program_10_seconds(self):
+        answers = [
+            subprocess.CompletedProcess([], 1, stdout="", stderr=""),
+            subprocess.CompletedProcess([], 0, stdout="usage\n", stderr=""),
+        ]
+        with (
+            mock.patch.object(lookup.shutil, "which", return_value="/usr/bin/tool"),
+            mock.patch.object(lookup.subprocess, "run", side_effect=answers) as run,
+        ):
+            lookup.help_lookup(["tool"])
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/tool", "--help"])
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 10)
+
+    def test_bw_status_gets_30_seconds(self):
+        locked = subprocess.CompletedProcess(
+            [], 0, stdout=json.dumps({"status": "locked"}), stderr=""
+        )
+        with (
+            mock.patch.object(lookup, "session_token", return_value="dummy-session"),
+            mock.patch.object(lookup.subprocess, "run", return_value=locked) as run,
+        ):
+            lookup.credential_statuses({"providers": {"one": {"key_item": "Key"}}})
+        self.assertEqual(run.call_args.args[0], ["bw", "status"])
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 30)
 
     def test_doctor_reports_every_configured_key_without_values(self):
         config = {

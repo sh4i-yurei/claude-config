@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
+import traceback
 import unittest
 from unittest.mock import patch
 
@@ -103,6 +105,96 @@ class VaultItemTests(unittest.TestCase):
         self.items_file = self.root / "items.json"
         self.items_file.write_text(json.dumps(items))
         self.environment["FAKE_BW_ITEMS"] = str(self.items_file)
+
+    def hanging_bw(self):
+        script = self.root / "bin/bw"
+        script.unlink()
+        script.write_text(
+            "#!/bin/sh\n"
+            'echo $$ > "$FAKE_BW_PID"\n'
+            "printf 'PLANTED_SECRET\\n'\n"
+            "exec sleep 5\n"
+        )
+        script.chmod(0o700)
+        self.environment["FAKE_BW_PID"] = str(self.root / "bw.pid")
+
+    def assert_hanging_call_fails_safely(self, call, expected):
+        with (
+            patch.dict(os.environ, self.environment, clear=True),
+            patch.object(vault_item, "CONTAINER_MARKER", self.marker),
+            patch.object(vault_item, "BW_TIMEOUT_SECONDS", 0.5, create=True),
+        ):
+            started = time.monotonic()
+            try:
+                call()
+            except vault_item.VaultItemError as error:
+                message = str(error)
+                trace = "".join(traceback.format_exception(error))
+                self.assertEqual(error.__context__, None)
+                self.assertEqual(error.__cause__, None)
+            else:
+                self.fail("hanging bw call returned without a VaultItemError")
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual(message, expected)
+        self.assertNotIn("PLANTED_SECRET", message + trace)
+        pid = int((self.root / "bw.pid").read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_read_timeout_hides_output_and_exception_context(self):
+        self.hanging_bw()
+        self.assert_hanging_call_fails_safely(
+            lambda: vault_item.read_item("example"),
+            'nothing from the vault for "example". Is it unlocked? Run vu.: no answer in 0.5 seconds',
+        )
+
+    def test_other_bw_timeouts_keep_operation_specific_errors(self):
+        self.hanging_bw()
+        for call, expected in (
+            (
+                lambda: vault_item.list_folders("example"),
+                'nothing from the vault for folder "example". Is it unlocked? Run vu.: no answer in 0.5 seconds',
+            ),
+            (vault_item.sync, "bw sync failed: no answer in 0.5 seconds"),
+            (
+                lambda: vault_item.create_item({"name": "example"}),
+                "bw create could not run: no answer in 0.5 seconds; it may have worked, so look before you try again",
+            ),
+            (
+                lambda: vault_item.edit_item("example-id", {"name": "example"}),
+                "bw edit could not run: no answer in 0.5 seconds; it may have worked, so look before you try again",
+            ),
+        ):
+            with self.subTest(expected=expected):
+                self.assert_hanging_call_fails_safely(call, expected)
+
+    def test_every_bw_call_gets_120_seconds(self):
+        answer = vault_item.subprocess.CompletedProcess(
+            [], 0, stdout=json.dumps([{"name": "example"}]).encode(), stderr=b""
+        )
+        with (
+            patch.dict(os.environ, self.environment, clear=True),
+            patch.object(vault_item, "CONTAINER_MARKER", self.marker),
+            patch.object(vault_item.subprocess, "run", return_value=answer) as run,
+        ):
+            vault_item.read_item("example")
+            vault_item.list_folders("example")
+            vault_item.sync()
+            vault_item.create_item({"name": "example"})
+            vault_item.edit_item("example-id", {"name": "example"})
+        self.assertEqual(
+            [
+                (call.args[0][1], call.kwargs.get("timeout"))
+                for call in run.call_args_list
+            ],
+            [
+                ("list", 120),
+                ("list", 120),
+                ("sync", 120),
+                ("create", 120),
+                ("edit", 120),
+            ],
+        )
 
     def test_exact_token_item(self):
         self.environment["BW_SESSION"] = "dummy-session"

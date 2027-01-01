@@ -167,28 +167,94 @@
   reason: hashlib.pbkdf2_hmac looks up the digest name without regard to case, so SHA256 and sha256 derive the same key and the same verifier.
 - mutant: tools.db_password.x__run_signed_in__mutmut_53
   reason: secrets.token_urlsafe(None) uses secrets.DEFAULT_ENTROPY, which is 32 bytes, so the password has the same length and randomness as token_urlsafe(32).
-- mutant: tools.vault_item.x_edit_item__mutmut_30
-  reason: bytes.decode defaults to UTF-8, so dropping the codec name decodes standard error the same way.
-- mutant: tools.vault_item.x_edit_item__mutmut_33
-  reason: UTF-8 and utf-8 are aliases for the same Python codec; decoding standard error and every command result agree.
 - mutant: tools.vault_item.x_edit_item__mutmut_39
+  reason: bytes.decode defaults to UTF-8, so dropping the codec name decodes standard error the same way.
+- mutant: tools.vault_item.x_edit_item__mutmut_42
+  reason: UTF-8 and utf-8 are aliases for the same Python codec; decoding standard error and every command result agree.
+- mutant: tools.vault_item.x_edit_item__mutmut_48
   reason: Its only callers, secret-load and db-password, reach edit_item through secret_store.write_field, catch StaleItemError and print their own fixed message, never the exception's text, so the message cannot reach any output.
-- mutant: tools.vault_item.x_edit_item__mutmut_40
+- mutant: tools.vault_item.x_edit_item__mutmut_49
   reason: Its only callers, secret-load and db-password, reach edit_item through secret_store.write_field, catch StaleItemError and print their own fixed message, never the exception's text, so the message cannot reach any output.
-- mutant: tools.vault_item.x_edit_item__mutmut_41
+- mutant: tools.vault_item.x_edit_item__mutmut_50
   reason: Its only callers, secret-load and db-password, reach edit_item through secret_store.write_field, catch StaleItemError and print their own fixed message, never the exception's text, so the message cannot reach any output.
+- mutant: tools.vault_item.x__find_exact__mutmut_2
+  reason: timed_out starts false and is read only for truth, so None gives the same result.
+- mutant: tools.vault_item.x_create_item__mutmut_4
+  reason: timed_out starts false and is read only for truth, so None gives the same result.
+- mutant: tools.vault_item.x_edit_item__mutmut_4
+  reason: timed_out starts false and is read only for truth, so None gives the same result.
+- mutant: tools.vault_item.x_sync__mutmut_1
+  reason: timed_out starts false and is read only for truth, so None gives the same result.
 - mutant: skills.research.scripts.lookup.x_credential_statuses__mutmut_40
   reason: json.loads accepts bytes as well as text, so changing text=True leaves the status result unchanged.
 - mutant: skills.research.scripts.lookup.x_credential_statuses__mutmut_41
   reason: check=None has the same subprocess behavior as check=False, so the status result is unchanged.
-- mutant: skills.research.scripts.lookup.x_credential_statuses__mutmut_45
-  reason: json.loads accepts bytes as well as text, so changing text=True leaves the status result unchanged.
 - mutant: skills.research.scripts.lookup.x_credential_statuses__mutmut_46
-  reason: Omitting check uses its False default, so the status result is unchanged.
-- mutant: skills.research.scripts.lookup.x_credential_statuses__mutmut_52
   reason: json.loads accepts bytes as well as text, so dropping text=True leaves the status result unchanged.
-- mutant: skills.research.scripts.lookup.x_credential_statuses__mutmut_67
+- mutant: skills.research.scripts.lookup.x_credential_statuses__mutmut_47
+  reason: Omitting check uses its False default, so the status result is unchanged.
+- mutant: skills.research.scripts.lookup.x_credential_statuses__mutmut_54
+  reason: json.loads accepts bytes as well as text, so changing text=True leaves the status result unchanged.
+- mutant: skills.research.scripts.lookup.x_credential_statuses__mutmut_77
   reason: None and False both fail the unlocked check, so malformed JSON produces the same status.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_46
+  reason: subprocess.run reads check only for truth and its default is False, so None or leaving it out gives the same result.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_50
+  reason: subprocess.run reads check only for truth and its default is False, so None or leaving it out gives the same result.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_61
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_62
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_63
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_64
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_67
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_68
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_69
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_70
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_71
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_72
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_73
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_74
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_75
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_76
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_77
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_78
+  reason: When man isn't installed, a stand-in result takes its place. Only a zero return code together with its standard output is ever used, and the code stays other than zero, so the lookup goes on to --help the same way.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_112
+  reason: subprocess.run reads check only for truth and its default is False, so None or leaving it out gives the same result.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_117
+  reason: subprocess.run reads check only for truth and its default is False, so None or leaving it out gives the same result.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_125
+  reason: When --help reaches its time limit, a stand-in result takes its place, and its arguments and return code are never read.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_126
+  reason: When --help reaches its time limit, a stand-in result takes its place, and its arguments and return code are never read.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_133
+  reason: When --help reaches its time limit, a stand-in result takes its place, and its arguments and return code are never read.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_134
+  reason: When --help reaches its time limit, a stand-in result takes its place, and its arguments and return code are never read.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_135
+  reason: When --help reaches its time limit, a stand-in result takes its place, and its arguments and return code are never read.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_127
+  reason: When --help reaches its time limit, only the truth of the stand-in's output is read, so None and an empty string both give the status error.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_128
+  reason: When --help reaches its time limit, only the truth of the stand-in's output is read, so None and an empty string both give the status error.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_131
+  reason: When --help reaches its time limit, only the truth of the stand-in's output is read, so None and an empty string both give the status error.
+- mutant: skills.research.scripts.lookup.x_help_lookup__mutmut_132
+  reason: When --help reaches its time limit, only the truth of the stand-in's output is read, so None and an empty string both give the status error.
 - mutant: tools.workflow.issue.x_open_data__mutmut_12
   reason: mapped starts false and is read only for truth, so None gives the same validation and output.
 - mutant: tools.workflow.issue.x_open_data__mutmut_129

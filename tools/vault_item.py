@@ -8,6 +8,7 @@ import subprocess
 
 
 CONTAINER_MARKER = Path("/run/.containerenv")
+BW_TIMEOUT_SECONDS = 120
 
 
 class VaultItemError(Exception):
@@ -23,6 +24,10 @@ def _container_check():
         raise VaultItemError(
             "bw runs only inside the dev container (distrobox enter dev)"
         )
+
+
+def _no_answer():
+    return f"no answer in {BW_TIMEOUT_SECONDS} seconds"
 
 
 def _environment():
@@ -52,18 +57,24 @@ def read_item(name):
 def _find_exact(kind, name, unavailable):
     _container_check()
     environment = _environment()
+    timed_out = False
     try:
         result = subprocess.run(
             ["bw", "list", kind, "--search", name],
             env=environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            timeout=BW_TIMEOUT_SECONDS,
         )
         if result.returncode != 0:
             raise VaultItemError(unavailable)
         items = json.loads(result.stdout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
     except (OSError, ValueError) as error:
         raise VaultItemError(unavailable) from error
+    if timed_out:
+        raise VaultItemError(f"{unavailable}: {_no_answer()}")
     if not isinstance(items, list):
         raise VaultItemError(unavailable)
 
@@ -89,6 +100,7 @@ def list_folders(name):
 def create_item(item):
     _container_check()
     request = base64.b64encode(json.dumps(item).encode())
+    timed_out = False
     try:
         environment = _environment()
         environment["BW_QUIET"] = "true"
@@ -98,23 +110,37 @@ def create_item(item):
             env=environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            timeout=BW_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired:
+        timed_out = True
     except OSError as error:
         raise VaultItemError("bw create could not run") from error
+    if timed_out:
+        raise VaultItemError(
+            f"bw create could not run: {_no_answer()}; "
+            "it may have worked, so look before you try again"
+        )
     return result.returncode
 
 
 def sync():
     _container_check()
+    timed_out = False
     try:
         result = subprocess.run(
             ["bw", "sync"],
             env=_environment(),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            timeout=BW_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired:
+        timed_out = True
     except OSError as error:
         raise VaultItemError("bw sync failed") from error
+    if timed_out:
+        raise VaultItemError(f"bw sync failed: {_no_answer()}")
     if result.returncode != 0:
         raise VaultItemError("bw sync failed")
 
@@ -122,6 +148,7 @@ def sync():
 def edit_item(item_id, item):
     _container_check()
     request = base64.b64encode(json.dumps(item).encode())
+    timed_out = False
     try:
         result = subprocess.run(
             ["bw", "edit", "item", item_id],
@@ -129,9 +156,17 @@ def edit_item(item_id, item):
             env=_environment(),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            timeout=BW_TIMEOUT_SECONDS,
         )
+    except subprocess.TimeoutExpired:
+        timed_out = True
     except OSError as error:
         raise VaultItemError("bw edit could not run") from error
+    if timed_out:
+        raise VaultItemError(
+            f"bw edit could not run: {_no_answer()}; "
+            "it may have worked, so look before you try again"
+        )
     if result.returncode != 0 and result.stderr.decode(
         "utf-8", errors="replace"
     ).startswith("The client copy of this cipher is out of date."):
