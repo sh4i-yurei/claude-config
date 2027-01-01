@@ -1,12 +1,12 @@
 """The gate that refuses every tool to a hidden agent inside a seat."""
 
-from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
-from pathlib import Path
 import subprocess
 import sys
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -53,6 +53,7 @@ def started(call, env, folder):
         capture_output=True,
         text=True,
         timeout=20,
+        check=False,
     )
     return done.returncode, done.stdout, done.stderr
 
