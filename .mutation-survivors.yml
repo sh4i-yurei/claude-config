@@ -873,21 +873,15 @@
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_7
   reason: The value is only tested for truth, and None is false like False.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_12
-  reason: The value is only tested for truth before the first run sets it, and an empty string is false like None.
-- mutant: tools.workflow.boards_serve.xǁServiceǁdue__mutmut_18
-  reason: The value is only tested for truth, and None is false like False.
-- mutant: tools.workflow.boards_serve.xǁServiceǁstep__mutmut_3
-  reason: The value is only tested for truth, and None is false like False.
+  reason: Every run sets it before anything reads it.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_9
   reason: It is only read once there is a reading, and the first reading sets it.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_11
-  reason: It is only read in a run, and no run is due before a report has set it.
+  reason: It is only read once there is a reading, and the first reading sets it.
 - mutant: tools.workflow.boards_serve.x_is_repositories__mutmut_14
   reason: A repository name is owner/name with one slash, so splitting at the first or the last slash gives the same parts.
 - mutant: tools.workflow.boards_serve.xǁServiceǁmisplaced__mutmut_3
   reason: A repository name is owner/name with one slash, so splitting at the first or the last slash gives the same parts.
-- mutant: tools.workflow.issue.x_gh__mutmut_27
-  reason: An empty string is not a dict either, so no GraphQL errors are read and the same failure is reported.
 - mutant: tools.workflow.board_report.x_parse__mutmut_25
   reason: The report is already known to be an object here, so the path only makes the prefix, and None is false like the empty string.
 - mutant: tools.workflow.boards_serve.x_load_settings__mutmut_28
@@ -897,7 +891,7 @@
 - mutant: tools.workflow.boards_serve.xǁServiceǁgithub_options__mutmut_5
   reason: It is another spelling of the same encoding.
 - mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_113
-  reason: It is another spelling of the same encoding.
+  reason: Names of HTTP headers are compared without regard to letters.
 - mutant: tools.workflow.boards_serve.x_load_settings__mutmut_3
   reason: Without a name Python uses the locale's encoding, which is UTF-8 wherever the tests and the service run.
 - mutant: tools.workflow.boards_serve.xǁServiceǁgithub_options__mutmut_2
@@ -924,18 +918,6 @@
   reason: Names of HTTP headers are compared without regard to letters.
 - mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_8
   reason: Names of HTTP headers are compared without regard to letters.
-- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_69
-  reason: Names of HTTP headers are compared without regard to letters.
-- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_70
-  reason: Names of HTTP headers are compared without regard to letters.
-- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_85
-  reason: Names of HTTP headers are compared without regard to letters.
-- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_86
-  reason: Names of HTTP headers are compared without regard to letters.
-- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_105
-  reason: Names of HTTP headers are compared without regard to letters.
-- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_106
-  reason: Names of HTTP headers are compared without regard to letters.
 - mutant: tools.workflow.boards_serve.xǁHandlerǁsend__mutmut_9
   reason: Names of HTTP headers are compared without regard to letters.
 - mutant: tools.workflow.boards_serve.xǁHandlerǁsend__mutmut_10
@@ -946,10 +928,6 @@
   reason: Names of HTTP headers are compared without regard to letters.
 - mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_15
   reason: The value stands for a header that is missing, and is refused with the same answer as the empty one.
-- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_71
-  reason: The value stands for a header that is missing, and is refused with the same answer as the empty one.
-- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_107
-  reason: The value stands for a header that is missing, and is refused with the same answer as the empty one.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_6
   reason: It is only read once there is a reading, and a report sets it before that.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_8
@@ -958,8 +936,6 @@
   reason: A repository name is owner/name with one slash, so splitting at the first or the last slash gives the same parts.
 - mutant: tools.workflow.board_write.x_move_of__mutmut_10
   reason: The value is only tested for truth, and None is false like the empty string.
-- mutant: tools.workflow.board_write.x_write_board__mutmut_62
-  reason: The value is only tested for truth, and None is false like False.
 - mutant: tools.workflow.boards_serve.xǁServiceǁrun__mutmut_29
   reason: The value is only tested for truth, and None is false like False.
 - mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_89
@@ -969,12 +945,100 @@
 - mutant: tools.workflow.board_write.xǁPlanǁcompare__mutmut_97
   reason: It changes the draft id used when the content has none. Only the text update sends it, and only drafts, which have ids, get a text update.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_14
-  reason: The value is only tested for truth, and an empty string is false like None.
+  reason: It is only read in a run, and no run is due before a report has set it.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_10
-  reason: Every run sets it before anything reads it.
+  reason: It is only read once there is a reading, and the first reading sets it.
 - mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_15
-  reason: Every run sets it before anything reads it.
-- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_16
-  reason: Every run sets it before anything reads it.
+  reason: The value is only tested for truth before the first run sets it, and an empty string is false like None.
 - mutant: tools.workflow.boards_serve.xǁServiceǁjudge_moves__mutmut_11
   reason: The next run that sees the move sets it again, and nothing reads it before that.
+- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_76
+  reason: Names of HTTP headers are compared without regard to letters.
+- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_77
+  reason: Names of HTTP headers are compared without regard to letters.
+- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_92
+  reason: Names of HTTP headers are compared without regard to letters.
+- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_93
+  reason: Names of HTTP headers are compared without regard to letters.
+- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_112
+  reason: Names of HTTP headers are compared without regard to letters.
+- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_78
+  reason: The value stands for a header that is missing, and is refused with the same answer as the empty one.
+- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_114
+  reason: The value stands for a header that is missing, and is refused with the same answer as the empty one.
+- mutant: tools.workflow.boards_serve.xǁHandlerǁreceive__mutmut_120
+  reason: It is another spelling of the same encoding.
+- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_13
+  reason: Every run sets it before anything reads it.
+- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_18
+  reason: Every step sets it before anything reads it.
+- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_19
+  reason: Every step sets it before anything reads it.
+- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_20
+  reason: The value is only tested for truth before the first step sets it, and an empty string is false like None.
+- mutant: tools.workflow.boards_serve.xǁServiceǁ__init____mutmut_22
+  reason: The value is only tested for truth, and None is false like False.
+- mutant: tools.workflow.boards_serve.xǁServiceǁdue__mutmut_17
+  reason: The value is only tested for truth, and None is false like False.
+- mutant: tools.workflow.boards_serve.xǁServiceǁstep__mutmut_10
+  reason: The value is only tested for truth, and None is false like False.
+- mutant: tools.workflow.boards_serve.xǁServiceǁlook__mutmut_6
+  reason: The value is only tested for truth, and None is false like False.
+- mutant: tools.workflow.boards_serve.xǁServiceǁlook__mutmut_29
+  reason: The value is only tested for truth, and None is false like False.
+- mutant: tools.workflow.boards_serve.xǁServiceǁlook__mutmut_41
+  reason: The value is only tested for truth, and None is false like False.
+- mutant: tools.workflow.boards_serve.xǁServiceǁlook__mutmut_63
+  reason: note only asks whether the outcome is one of the three others, so every other word means the same.
+- mutant: tools.workflow.boards_serve.xǁServiceǁlook__mutmut_64
+  reason: note only asks whether the outcome is one of the three others, so every other word means the same.
+- mutant: tools.workflow.boards_serve.xǁServiceǁrun__mutmut_117
+  reason: note only asks whether the outcome is one of the three others, so every other word means the same.
+- mutant: tools.workflow.boards_serve.xǁServiceǁrun__mutmut_122
+  reason: note only asks whether the outcome is one of the three others, so every other word means the same.
+- mutant: tools.workflow.boards_serve.xǁServiceǁrun__mutmut_123
+  reason: note only asks whether the outcome is one of the three others, so every other word means the same.
+- mutant: tools.workflow.boards_serve.xǁServiceǁrun__mutmut_139
+  reason: note only asks whether the outcome is one of the three others, so every other word means the same.
+- mutant: tools.workflow.boards_serve.xǁServiceǁrun__mutmut_140
+  reason: note only asks whether the outcome is one of the three others, so every other word means the same.
+- mutant: tools.workflow.boards_serve.xǁServiceǁnote__mutmut_11
+  reason: The value is replaced on the same line, before anything reads it.
+- mutant: tools.workflow.boards_serve.xǁServiceǁtake__mutmut_34
+  reason: Two readings with the same time are taken as one before this, so the times are never equal here.
+- mutant: tools.workflow.board_write.x_count_in_use__mutmut_5
+  reason: The count only uses collect, which reads none of these.
+- mutant: tools.workflow.board_write.x_count_in_use__mutmut_6
+  reason: The count only uses collect, which reads none of these.
+- mutant: tools.workflow.board_write.x_count_in_use__mutmut_7
+  reason: The count only uses collect, which reads none of these.
+- mutant: tools.workflow.board_write.x_count_in_use__mutmut_14
+  reason: The count only uses collect, which reads none of these.
+- mutant: tools.workflow.board_write.x_count_in_use__mutmut_61
+  reason: A repository name is owner/name with one slash, so splitting at the first or the last slash gives the same parts.
+- mutant: tools.workflow.board_write.x_write_board__mutmut_3
+  reason: The value is only tested for truth, and None is false like False.
+- mutant: tools.workflow.board_write.x_write_board__mutmut_48
+  reason: Only the service passes a guard, and of a stopped run it reads nothing but stopped.
+- mutant: tools.workflow.board_write.x_write_board__mutmut_49
+  reason: Only the service passes a guard, and of a stopped run it reads nothing but stopped.
+- mutant: tools.workflow.board_write.x_write_board__mutmut_50
+  reason: Only the service passes a guard, and of a stopped run it reads nothing but stopped.
+- mutant: tools.workflow.board_write.x_write_board__mutmut_51
+  reason: Only the service passes a guard, and of a stopped run it reads nothing but stopped.
+- mutant: tools.workflow.board_write.x_write_board__mutmut_52
+  reason: Only the service passes a guard, and of a stopped run it reads nothing but stopped.
+- mutant: tools.workflow.board_write.x_write_board__mutmut_59
+  reason: Only the service passes a guard, and of a stopped run it reads nothing but stopped.
+- mutant: tools.workflow.board_write.x_write_board__mutmut_97
+  reason: The value is only tested for truth, and an empty string is false like None.
+- mutant: tools.workflow.issue.x_asked_wait__mutmut_31
+  reason: The time is raised to a minute right after, so 0 and 1 give the same.
+- mutant: tools.workflow.issue.x_asked_wait__mutmut_33
+  reason: The time is raised to a minute right after, so 0 and 1 give the same.
+- mutant: tools.workflow.issue.x_asked_wait__mutmut_8
+  reason: Neither text is a number, so both are taken as no value.
+- mutant: tools.workflow.issue.x_gh__mutmut_31
+  reason: Without --include, gh prints JSON, which never starts with HTTP/, so the answer is given back whole.
+- mutant: tools.workflow.issue.x_gh__mutmut_36
+  reason: An empty string is not a dict either, so no GraphQL errors are read and the same failure is reported.

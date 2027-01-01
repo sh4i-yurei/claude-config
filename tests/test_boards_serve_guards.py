@@ -112,16 +112,6 @@ def test_18_an_older_reading_is_refused_also_after_a_jump(writer, jump):
     assert writer.report(read_at=made, sent_at=writer.now) == (409, {"error": "older"})
 
 
-def test_18_a_report_held_up_on_its_way_does_not_block_the_next(writer):
-    writer.after(minutes=1)
-    made = writer.now
-    writer.after(seconds=50)
-    assert writer.report(read_at=made, sent_at=made)[0] == 200
-    writer.after(seconds=5)
-    late = made + timedelta(seconds=5)
-    assert writer.report(read_at=late, sent_at=writer.now)[0] == 200
-
-
 @pytest.mark.parametrize("back", [5, 10])
 def test_18_a_clock_set_back_by_minutes_blocks_nothing(writer, back):
     writer.after(minutes=1)
@@ -698,7 +688,7 @@ def test_19_a_board_where_nothing_can_be_done_is_not_well(writer, github, part):
     assert health(writer) == fails("no board can be written")
     assert writer.problems() != []
 
-    quiet(writer, 5)
+    quiet(writer, 20)
     assert health(writer) == fails("no board can be written")
     github.refuse = {}
     writer.send(card(**ON_ISSUE))
@@ -738,6 +728,7 @@ def test_19_a_fault_in_the_plan_counts(writer, github, monkeypatch):
         writer.program.board_write, "make_plan", lambda *args, **options: 1 / 0
     )
     lasting(writer, card())
+    quiet(writer, 20)
     assert health(writer) == fails("no board can be written")
 
 
@@ -942,3 +933,174 @@ def test_19_a_look_does_not_end_failed_writes_that_a_failed_look_interrupted(
     github.refuse = {}
     quiet(writer, 2)
     assert health(writer) == fails("no board can be written")
+
+
+# What CI's mutation run on c0ec08f asked for
+
+
+def odd(self, args, **options):
+    """Answer with something that GitHub never says."""
+    self.requests.append({})
+    return subprocess.CompletedProcess(args, 0, "HTTP/2.0 200 OK\n\n[]", "")
+
+
+def cannot_open(cause, writer, github, patch):
+    if cause == "no token":
+        writer.token.unlink()
+    elif cause == "refused":
+        github.refuse = {"repositoryOwner": "Bad gateway"}
+    else:
+        patch.setattr(FakeGitHub, "run", odd)
+
+
+def can_open(writer, github):
+    writer.token.write_text(GITHUB)
+    github.refuse = {}
+
+
+CAUSES = ["no token", "refused", "odd answer"]
+
+
+@pytest.mark.parametrize("reports", [True, False])
+@pytest.mark.parametrize("cause", CAUSES)
+def test_14_failures_to_open_a_board_add_up_whatever_their_cause(
+    writer, github, monkeypatch, cause, reports
+):
+    with monkeypatch.context() as patch:
+        cannot_open(cause, writer, github, patch)
+        for _ in range(14):
+            writer.send(card()) if reports else tick(writer, minutes=1)
+    can_open(writer, github)
+    github.public = True
+    tick(writer, minutes=1)
+    assert health(writer) == WELL
+    tick(writer, minutes=1)
+    assert health(writer) == fails("no board can be written")
+
+
+@pytest.mark.parametrize("cause", CAUSES)
+def test_19_a_look_ends_the_failures_of_runs_that_read_no_board(
+    writer, github, monkeypatch, cause
+):
+    with monkeypatch.context() as patch:
+        cannot_open(cause, writer, github, patch)
+        lasting(writer, card())
+        # Until the laptop has been quiet for too long for another run.
+        quiet(writer, 11)
+    can_open(writer, github)
+    tick(writer, minutes=1)
+    assert health(writer) == WELL
+
+
+def test_19_a_failed_write_ends_the_failures_to_open_the_board(writer, github):
+    github.public = True
+    lasting(writer, card(), minutes=10)
+    github.public = False
+    github.refuse = {"projectId": "Bad gateway"}
+    writer.send(card())
+    github.public = True
+    lasting(writer, card(), minutes=10)
+    assert health(writer) == WELL
+
+
+def test_19_a_card_moved_during_every_write_is_no_fault(writer, github):
+    writer.send(card())
+    item = github.items[0]
+    for _ in range(20):
+        item["values"]["Status"] = "Ready"
+        github.before_read = {item["id"]: "Backlog"}
+        writer.send(card(status="Blocked"))
+        assert github.before_read == {}
+    assert health(writer) == WELL
+
+
+def test_13_a_board_that_a_look_did_not_reach_keeps_its_last_try(writer, github):
+    writer.start(boards=ZEBRA + APPLE)
+    writer.token.unlink()
+    writer.service.step()
+    writer.token.write_text(GITHUB)
+    github.refuse = {"repositoryOwner": LIMIT}
+    tick(writer, minutes=1)
+    assert health(writer) == fails("no board can be read")
+
+
+def test_15_a_first_look_that_meets_a_long_limit(writer, github):
+    writer.start(boards=ZEBRA + APPLE)
+    github.refuse = {"repositoryOwner": LIMIT}
+    limited(github, Retry_After="3000")
+    writer.service.step()
+    writer.after(minutes=14, seconds=59)
+    assert health(writer) == WELL
+    writer.after(seconds=1)
+    assert health(writer) == fails("standing still")
+
+
+def test_13_a_board_the_guard_stopped_can_become_unreadable(writer, github):
+    fill(github, 10)
+    writer.send()
+    github.refuse = {"repositoryOwner": "Bad gateway"}
+    tick(writer, minutes=1)
+    assert health(writer) == fails("no board can be read")
+
+
+def test_06_after_a_gap_a_whole_hour_counts(writer, github):
+    fill(github, 10)
+    writer.send(card("new"))
+    writer.after(minutes=29)
+    writer.send(card("new"))
+    wrong_for(writer, 59, card("new"))
+    assert untouched(github)
+    wrong_for(writer, 1, card("new"))
+    assert ("alpha / new", "Ready") in statuses(github)
+
+
+def test_06_each_board_has_its_own_hour(writer, github, monkeypatch):
+    two_boards(writer, github, monkeypatch)
+    fill(github, 10)
+    writer.send(card("new"))
+    wrong_for(writer, 60, card("new"))
+    assert ("alpha / new", "Ready") in statuses(github)
+
+
+@pytest.mark.parametrize("wrong", [timedelta(0), HOUR, -HOUR])
+@pytest.mark.parametrize("seconds", [50, 60])
+def test_18_a_report_held_up_does_not_block_the_next(writer, wrong, seconds):
+    writer.after(minutes=1)
+    made = writer.now + wrong
+    writer.after(seconds=seconds)
+    assert writer.report(read_at=made, sent_at=made)[0] == 200
+    writer.after(seconds=5)
+    late = made + timedelta(seconds=5)
+    assert writer.report(read_at=late, sent_at=writer.now + wrong)[0] == 200
+
+
+def test_18_a_clock_put_right_at_once_blocks_nothing(writer):
+    assert writer.report(sent_at=writer.now + HOUR)[0] == 200
+    assert writer.report()[0] == 200
+
+
+def test_04_busy_issues_count_behind_one_that_rests(writer, github):
+    github.issue_card("sh4i-yurei/engine#99", "Ready")
+    issues(github, 10, "In progress")
+    writer.send()
+    assert untouched(github)
+
+
+def test_14_a_look_says_everything_that_is_wrong(writer, github, capsys):
+    github.public, github.can_update = True, False
+    writer.service.step()
+    said = "it is public, board-bot can't change it"
+    assert capsys.readouterr().out == f"Zebra: can't be written: {said}\n"
+
+
+def test_08_an_empty_line_in_an_answer_is_part_of_it(writer, github, monkeypatch):
+    answer = FakeGitHub.run
+
+    def spaced(self, args, **options):
+        done = answer(self, args, **options)
+        head, _, text = done.stdout.partition("\n\n")
+        return subprocess.CompletedProcess(args, 0, f"{head}\n\n{{\n\n{text[1:]}", "")
+
+    monkeypatch.setattr(FakeGitHub, "run", spaced)
+    writer.send(card())
+    assert statuses(github) == [("alpha / one", "Ready")]
