@@ -16,17 +16,16 @@ def main():
     if not seat or os.environ.get("CLAUDE_CODE_ENTRYPOINT") != "cli":
         return 0
     try:
-        call = json.load(sys.stdin)
-    except ValueError:
-        call = None
-    if not isinstance(call, dict):
+        agent = json.load(sys.stdin).get("agent_id")
+    except (ValueError, AttributeError):
+        # Not JSON, or JSON that is no object.
         # Exit 1 lets the call through: a fault here must not stop every seat.
         print(
             "no-hidden-agents: can't read the hook's input, so nothing was checked",
             file=sys.stderr,
         )
         return 1
-    if call.get("agent_id") in (None, ""):
+    if agent in (None, ""):
         return 0
     print(
         f"This is a hidden agent in the seat {seat}, and seats run none, so every tool is "
