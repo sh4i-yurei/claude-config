@@ -49,26 +49,6 @@
   reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
 - mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_129
   reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
-- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_14
-  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
-- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_17
-  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
-- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_18
-  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
-- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_60
-  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
-- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_61
-  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
-- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_65
-  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
-- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_66
-  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
-- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_67
-  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
-- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_68
-  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
-- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_72
-  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
 - mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_49
   reason: This differs only for a quota state the gateway never writes because rate_headers writes limit, remaining and reset together, and window_end with window_used.
 - mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_51
@@ -105,6 +85,28 @@
   reason: A default timestamp of 1 is still before the current time.
 - mutant: skills.research.scripts.lookup.x_gateway_response__mutmut_138
   reason: ensure_ascii=None is false like False, so json.dumps writes the same bytes.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_2
+  reason: remote_json takes the payload from the envelope alone; the source name, address and cached flag only label the attempt, which scrape_payload discards.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_3
+  reason: remote_json takes the payload from the envelope alone; the source name, address and cached flag only label the attempt, which scrape_payload discards.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_5
+  reason: remote_json takes the payload from the envelope alone; the source name, address and cached flag only label the attempt, which scrape_payload discards.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_11
+  reason: remote_json takes the payload from the envelope alone; the source name, address and cached flag only label the attempt, which scrape_payload discards.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_12
+  reason: remote_json takes the payload from the envelope alone; the source name, address and cached flag only label the attempt, which scrape_payload discards.
+- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_13
+  reason: remote_json takes the payload from the envelope alone; the source name, address and cached flag only label the attempt, which scrape_payload discards.
+- mutant: hooks.research-log.x_main__mutmut_9
+  reason: A missing tool name becomes XXXX, which is no lookup either.
+- mutant: hooks.research-log.x_main__mutmut_27
+  reason: With an empty address both forms give an empty domain.
+- mutant: hooks.research-log.x_main__mutmut_96
+  reason: The default of count_today is never read because the hook writes day and count_today together, and research-gate.py writes only pending_since.
+- mutant: hooks.research-log.x_main__mutmut_98
+  reason: The default of count_today is never read because the hook writes day and count_today together, and research-gate.py writes only pending_since.
+- mutant: hooks.research-log.x_main__mutmut_101
+  reason: The default of count_today is never read because the hook writes day and count_today together, and research-gate.py writes only pending_since.
 - mutant: skills.research.scripts.lookup.x_page_lookup__mutmut_118
   reason: normalize_url has already refused a URL without a hostname, so the empty-string fallback is never reached.
 - mutant: skills.research.scripts.lookup.x_page_lookup__mutmut_432
