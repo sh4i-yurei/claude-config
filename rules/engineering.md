@@ -66,6 +66,22 @@ have consistently been finished in an evening. Estimate in:
 - **steps that wait on Mark,** listed separately: browser clicks, merges, decisions, testing by
   hand, play-testing. These are usually where the time goes.
 
+## Ask before you open a file
+
+When you want an answer from files and not their text, run `ask "<question>"` first. A small model
+reads, and you get a short answer with the real lines under it. What you open yourself stays in your
+context, and every later call pays for it again.
+
+- It takes 40 to 110 seconds, so run it in the background and carry on.
+- For a log or long output, use `ask "why did it fail?" --in <file>`, or pipe it:
+  `<command> 2>&1 | ask "why did it fail?" --stdin`.
+- Open the file yourself when you need its exact text to edit or to judge it, or when you already
+  know the few lines you want.
+- Check that the lines under an answer support it. `NOT FOUND` and `NOT ANSWERED` prove nothing:
+  look yourself then.
+
+It reads code, the vault, OpenRig's workspace and your scratch files, and holds back secrets.
+
 ## Find code by what it does
 
 When you know what code does but not what it is called, run
