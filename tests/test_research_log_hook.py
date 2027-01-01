@@ -20,7 +20,7 @@ sys.path.insert(0, str(SOURCE))
 HOOK = SOURCE / "hooks" / "research-log.py"
 from hooks.research_log_shared import registered_domain
 
-SPEC = importlib.util.spec_from_file_location("research_log_hook", HOOK)
+SPEC = importlib.util.spec_from_file_location("hooks.research-log", HOOK)
 research_log = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader
 SPEC.loader.exec_module(research_log)

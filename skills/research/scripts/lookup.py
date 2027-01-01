@@ -2009,8 +2009,7 @@ def bright_error_header(envelope: dict[str, Any]) -> str | None:
 
 def scrape_payload(envelope: dict[str, Any]) -> Any | None:
     """Return what a saved Firecrawl answer holds, or None when it was no success."""
-    payload, attempt = remote_json(RemoteResponse("", "", None, envelope, True))
-    return payload if attempt["status"] == "found" else None
+    return remote_json(RemoteResponse("", "", None, envelope, True))[0]
 
 
 def firecrawl_page_cacheable(envelope: dict[str, Any]) -> bool:

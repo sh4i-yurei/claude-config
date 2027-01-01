@@ -323,6 +323,62 @@ class CountTests(unittest.TestCase):
         self.assertEqual(entry, {"window_end": 30, "window_used": 1})
 
 
+class MarginTests(unittest.TestCase):
+    """The saved quota state and the refusal are both observable outcomes."""
+
+    def test_quota_boundaries_and_saved_state(self):
+        reset = datetime.fromtimestamp(NOW + 5, timezone.utc).isoformat()
+        cases = (
+            (
+                {"remaining_usd": 0.05, "usd_reset": NOW},
+                {"daily_budget_usd": 1.0},
+                None,
+                {},
+            ),
+            (
+                {"remaining_usd": 0.1, "usd_reset": NOW + 5},
+                {"daily_budget_usd": 1.0},
+                f"USD quota margin reached; resets {reset}",
+                {"remaining_usd": 0.1, "usd_reset": NOW + 5},
+            ),
+            (
+                {"remaining_usd": 0.05, "usd_reset": NOW + 5},
+                {},
+                None,
+                {"remaining_usd": 0.05, "usd_reset": NOW + 5},
+            ),
+            (
+                {
+                    "limit": 10,
+                    "remaining": 0,
+                    "reset": NOW,
+                    "window_end": NOW + 5,
+                    "window_used": 50,
+                },
+                {"window_count": 50},
+                None,
+                {"window_end": 0, "window_used": 0},
+            ),
+            (
+                {"window_end": NOW, "window_used": 50},
+                {"window_count": 50},
+                None,
+                {"window_end": NOW, "window_used": 50},
+            ),
+            (
+                {"window_end": NOW + 5, "window_used": 45},
+                {"window_count": 50},
+                f"local quota margin reached; resets {reset}",
+                {"window_end": NOW + 5, "window_used": 45},
+            ),
+        )
+        for starting, provider, expected, saved in cases:
+            with self.subTest(starting=starting, provider=provider):
+                entry = starting.copy()
+                self.assertEqual(gw.margin_refusal(entry, provider, 0.1, NOW), expected)
+                self.assertEqual(entry, saved)
+
+
 class UsageTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -465,6 +521,28 @@ class UsageTests(unittest.TestCase):
                     "new: today=0 month=0 remaining=unknown margin=10% "
                     "local_used=0/20 local_remaining=20 local_margin=2"
                 ),
+            ],
+        )
+
+    def test_balance_and_reported_quota_share_one_line(self):
+        self.assertEqual(
+            self.usage(
+                {"fire": {"balance_reserve": 100}},
+                {
+                    "fire": {
+                        "balance": 963,
+                        "balance_end": END,
+                        "balance_at": NOW,
+                        "limit": 5000,
+                    }
+                },
+            ),
+            [
+                (
+                    "fire: today=0 month=0 remaining=963 margin=10% "
+                    f"reserve=100 read=2027-01-01T06:00:00Z period_end={END} "
+                    "reported_margin=500"
+                )
             ],
         )
 

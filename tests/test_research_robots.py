@@ -367,6 +367,29 @@ class RobotsTests(unittest.TestCase):
             self.asked(), ["https://example.com/robots.txt", "https://example.com/a"]
         )
 
+    def test_bright_data_answer_with_firecrawl_shape_is_not_a_saved_firecrawl_page(
+        self,
+    ):
+        target = "https://example.com/a"
+        root = self.root / "vault"
+        path = lookup.reserve_archive_path("page", [target], root=root)
+        path.write_text(
+            json.dumps(
+                {
+                    "lookup": lookup.lookup_identity("page", [target]),
+                    "url": "https://api.brightdata.com/request",
+                    "requested_at": lookup.timestamp(),
+                    "status": 200,
+                    "headers": {},
+                    "body": json.dumps(PAGE),
+                }
+            )
+        )
+        outcome = self.read(target)
+        self.assertEqual(outcome["status"], "found")
+        self.assertEqual(outcome["source"]["name"], "Firecrawl scrape")
+        self.assertEqual(self.asked(), ["https://example.com/robots.txt", target])
+
     def test_rules_alone_are_kept_too(self):
         self.robots = ANSWERS["python"]
         for _ in range(2):

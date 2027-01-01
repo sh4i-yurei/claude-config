@@ -31,18 +31,80 @@
   reason: Python reads UTF-8 and utf-8 as the same encoding.
 - mutant: skills.research.scripts.lookup.x_gateway_response__mutmut_132
   reason: the temporary file is renamed over the answer at once, so its ending is never seen; only a test pinning it could tell them apart.
-- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_3
-  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_4
-  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_6
-  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_12
-  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_13
-  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
-- mutant: skills.research.scripts.lookup.x_scrape_payload__mutmut_14
-  reason: scrape_payload reads only the payload and the attempt's status, and remote_json takes both from the envelope alone; the source name, URL and cached flag only label the attempt, which this function discards.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_7
+  reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_27
+  reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_54
+  reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_80
+  reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_90
+  reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_99
+  reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_111
+  reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_113
+  reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_129
+  reason: For every time above one or equal values, this mutation produces the same refusal and saved quota state.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_14
+  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_17
+  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_18
+  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_60
+  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_61
+  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_65
+  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_66
+  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_67
+  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_68
+  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_72
+  reason: The differing field is overwritten before the gateway reads it again, so later requests and usage output agree.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_49
+  reason: This differs only for a quota state the gateway never writes because rate_headers writes limit, remaining and reset together, and window_end with window_used.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_51
+  reason: This differs only for a quota state the gateway never writes because rate_headers writes limit, remaining and reset together, and window_end with window_used.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_64
+  reason: This differs only for a quota state the gateway never writes because rate_headers writes limit, remaining and reset together, and window_end with window_used.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_81
+  reason: This differs only for a quota state the gateway never writes because rate_headers writes limit, remaining and reset together, and window_end with window_used.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_83
+  reason: This differs only for a quota state the gateway never writes because rate_headers writes limit, remaining and reset together, and window_end with window_used.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_85
+  reason: This differs only for a quota state the gateway never writes because rate_headers writes limit, remaining and reset together, and window_end with window_used.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_94
+  reason: This differs only for a quota state the gateway never writes because rate_headers writes limit, remaining and reset together, and window_end with window_used.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_96
+  reason: This differs only for a quota state the gateway never writes because rate_headers writes limit, remaining and reset together, and window_end with window_used.
+- mutant: skills.research.scripts.gw.x_margin_refusal__mutmut_137
+  reason: This differs only for a quota state the gateway never writes because rate_headers writes limit, remaining and reset together, and window_end with window_used.
+- mutant: skills.research.scripts.gw.x_usage__mutmut_42
+  reason: A log record without ts raises ValueError either way.
+- mutant: skills.research.scripts.gw.x_usage__mutmut_44
+  reason: A log record without ts raises ValueError either way.
+- mutant: skills.research.scripts.gw.x_usage__mutmut_47
+  reason: A log record without ts raises ValueError either way.
+- mutant: skills.research.scripts.gw.x_usage__mutmut_50
+  reason: Converting naive local time with astimezone produces the same date.
+- mutant: skills.research.scripts.gw.x_usage__mutmut_52
+  reason: Converting naive local time with astimezone produces the same date.
+- mutant: skills.research.scripts.gw.x_usage__mutmut_60
+  reason: Python 3.12 fromisoformat accepts Z directly, like the explicit UTC replacement.
+- mutant: skills.research.scripts.gw.x_usage__mutmut_61
+  reason: Python 3.12 fromisoformat accepts Z directly, like the explicit UTC replacement.
+- mutant: skills.research.scripts.gw.x_usage__mutmut_181
+  reason: A default timestamp of 1 is still before the current time.
+- mutant: skills.research.scripts.lookup.x_gateway_response__mutmut_138
+  reason: ensure_ascii=None is false like False, so json.dumps writes the same bytes.
 - mutant: skills.research.scripts.lookup.x_page_lookup__mutmut_118
   reason: normalize_url has already refused a URL without a hostname, so the empty-string fallback is never reached.
 - mutant: skills.research.scripts.lookup.x_page_lookup__mutmut_432
