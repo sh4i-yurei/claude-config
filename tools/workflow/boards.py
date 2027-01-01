@@ -13,6 +13,8 @@ import config
 from board_report import STATUSES, WAITING, Card
 
 LIMIT = 5000
+# A `rig` that takes longer than this has hung.
+RIG_SECONDS = 60
 LIST_ROWS = ["rig", "queue", "list", "-A", "--json", "--full", "--limit", str(LIMIT)]
 STATES = {"blocked": "Blocked", "in-progress": "In progress", "pending": "Ready"}
 # Notices about another row, which has a card of its own.
@@ -24,6 +26,17 @@ ASK_LENGTH = 200
 
 class QueueError(Exception):
     """The queue can't be read, or what it answered can't be trusted."""
+
+
+class RigFailed(QueueError):
+    """A `rig` that ended with a fault.
+
+    What it said can hold any text of the queue, so a log names only the exit code.
+    """
+
+    def __init__(self, code, said):
+        super().__init__(said or f"rig exit {code}")
+        self.code = code
 
 
 class Unplaced(Exception):
@@ -133,11 +146,15 @@ def list_rows(*filters):
     """Read a complete queue listing with optional CLI filters."""
     try:
         done = subprocess.run(
-            [*LIST_ROWS, *filters], capture_output=True, text=True, check=False
+            [*LIST_ROWS, *filters],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=RIG_SECONDS,
         )
         if done.returncode:
             said = one_line(done.stderr) or one_line(done.stdout)
-            raise QueueError(said or f"rig exit {done.returncode}")
+            raise RigFailed(done.returncode, said)
         answer = json.loads(done.stdout)
     except FileNotFoundError as error:
         raise QueueError("rig is not on the PATH") from error
@@ -145,6 +162,8 @@ def list_rows(*filters):
         raise QueueError(f"rig could not be run: {error}") from error
     except ValueError as error:
         raise QueueError("rig queue list returned invalid JSON") from error
+    except subprocess.TimeoutExpired as error:
+        raise QueueError(f"rig gave no answer within {RIG_SECONDS} seconds") from error
     if not isinstance(answer, list) or not all(isinstance(row, dict) for row in answer):
         raise QueueError("rig queue list returned no list of rows")
     if len(answer) >= LIMIT:
