@@ -168,6 +168,34 @@ class VaultItemTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assert_hanging_call_fails_safely(call, expected)
 
+    def test_every_bw_call_gets_120_seconds(self):
+        answer = vault_item.subprocess.CompletedProcess(
+            [], 0, stdout=json.dumps([{"name": "example"}]).encode(), stderr=b""
+        )
+        with (
+            patch.dict(os.environ, self.environment, clear=True),
+            patch.object(vault_item, "CONTAINER_MARKER", self.marker),
+            patch.object(vault_item.subprocess, "run", return_value=answer) as run,
+        ):
+            vault_item.read_item("example")
+            vault_item.list_folders("example")
+            vault_item.sync()
+            vault_item.create_item({"name": "example"})
+            vault_item.edit_item("example-id", {"name": "example"})
+        self.assertEqual(
+            [
+                (call.args[0][1], call.kwargs.get("timeout"))
+                for call in run.call_args_list
+            ],
+            [
+                ("list", 120),
+                ("list", 120),
+                ("sync", 120),
+                ("create", 120),
+                ("edit", 120),
+            ],
+        )
+
     def test_exact_token_item(self):
         self.environment["BW_SESSION"] = "dummy-session"
         self.assertEqual(
