@@ -146,9 +146,11 @@ class Writer:
         answer = line.getresponse()
         return answer.status, json.loads(answer.read())
 
-    def report(self, *cards, held=(), endings=(), read_at=None, filed=()):
+    def report(self, *cards, held=(), endings=(), read_at=None, sent_at=None, filed=()):
+        """Send a reading; both its times are the sender's, `sent_at` in place of now."""
+        sent_at = sent_at or self.now
         reading = {
-            "read_at": (read_at or self.now).isoformat(),
+            "read_at": (read_at or sent_at).isoformat(),
             "cards": list(cards),
             "held": list(held),
             "endings": [
@@ -156,11 +158,22 @@ class Writer:
                 for item, ended in endings
             ],
         }
-        report = {"version": 1, "reading": reading, "moves_filed": list(filed)}
+        report = {
+            "version": 1,
+            "sent_at": sent_at.isoformat(),
+            "reading": reading,
+            "moves_filed": list(filed),
+        }
         return self.ask(body=json.dumps(report))
 
     def alive(self):
-        return self.ask(body=b'{"version": 1, "reading": null, "moves_filed": []}')
+        report = {
+            "version": 1,
+            "sent_at": self.now.isoformat(),
+            "reading": None,
+            "moves_filed": [],
+        }
+        return self.ask(body=json.dumps(report))
 
     def after(self, **time):
         self.now += timedelta(**time)
@@ -219,7 +232,7 @@ def test_04_a_report_without_the_right_token_changes_nothing(
     assert writer.ask(body=sent, Authorization=token) == (401, {"error": "token"})
     writer.service.step()
 
-    assert github.requests == []
+    assert github.mutations == []
     assert capsys.readouterr().out == "request refused: 401 token\n"
 
 
@@ -310,11 +323,13 @@ def test_07_an_older_reading_is_refused_and_the_same_one_is_a_sign_of_life(
     assert statuses(github) == [("alpha / one", "In progress")]
 
 
-def test_07_a_reading_from_the_future_is_refused(writer):
-    ahead = timedelta(minutes=5)
-    late = writer.now + ahead + timedelta(seconds=1)
-    assert writer.report(read_at=late) == (400, {"error": "reading.read_at"})
-    assert writer.report(read_at=writer.now + ahead)[0] == 200
+def test_07_a_reading_made_after_it_was_sent_is_refused(writer):
+    late = writer.now + timedelta(seconds=1)
+    assert writer.report(read_at=late, sent_at=writer.now) == (
+        400,
+        {"error": "reading.read_at"},
+    )
+    assert writer.report(read_at=writer.now, sent_at=writer.now)[0] == 200
 
 
 def test_08_a_report_is_answered_while_github_hangs(writer, github, monkeypatch):
@@ -355,7 +370,7 @@ def test_09_one_report_after_a_start_is_enough_for_a_full_run(writer, github):
     # Before that, GitHub may not list a card that the service made just before its restart.
     writer.after(seconds=9)
     writer.service.step()
-    assert github.requests == []
+    assert github.mutations == []
     writer.after(seconds=1)
     writer.service.step()
 
@@ -366,10 +381,11 @@ def test_09_one_report_after_a_start_is_enough_for_a_full_run(writer, github):
     ]
 
 
-def test_09_nothing_is_asked_of_github_before_the_first_reading(writer, github):
+def test_09_nothing_is_written_before_the_first_reading(writer, github):
+    github.draft(body("alpha / one", "Ready"), "Ready")
     writer.alive()
     writer.service.step()
-    assert github.requests == []
+    assert github.mutations == []
 
 
 def test_10_the_board_is_read_again_after_a_minute(writer, github):
@@ -991,10 +1007,16 @@ def test_25_a_stop_finishes_the_card_and_starts_no_other(
 
     monkeypatch.setattr(type(github), "run", stops)
     reading = {
-        "read_at": datetime.now(timezone.utc).isoformat(),
+        "read_at": START.isoformat(),
         "cards": [card(), card("two")],
         "held": [],
         "endings": [],
+    }
+    report = {
+        "version": 1,
+        "sent_at": START.isoformat(),
+        "reading": reading,
+        "moves_filed": [],
     }
 
     def sender():
@@ -1004,7 +1026,7 @@ def test_25_a_stop_finishes_the_card_and_starts_no_other(
                 line.request(
                     "POST",
                     "/v1/report",
-                    json.dumps({"version": 1, "reading": reading, "moves_filed": []}),
+                    json.dumps(report),
                     {"Host": HOST, "Authorization": f"Bearer {TOKEN}"},
                 )
                 if line.getresponse().status != 200:
@@ -1066,7 +1088,13 @@ def test_25_it_runs_as_a_program():
 
 def test_02_a_field_name_cannot_add_a_line_to_the_log(writer, capsys):
     sent = json.dumps(
-        {"version": 1, "reading": None, "moves_filed": [], "x\nZebra: 9 changed": 1}
+        {
+            "version": 1,
+            "sent_at": START.isoformat(),
+            "reading": None,
+            "moves_filed": [],
+            "x\nZebra: 9 changed": 1,
+        }
     )
 
     assert writer.ask(body=sent) == (400, {"error": "x\nZebra: 9 changed"})
@@ -1272,7 +1300,7 @@ def test_ci_report_response_has_json_type_and_exact_length(writer):
 def test_ci_no_first_reading_means_no_run(writer, github):
     writer.after(seconds=10)
     writer.service.step()
-    assert github.requests == []
+    assert github.mutations == []
 
 
 def test_ci_answer_matches_the_wire_fixture(writer, github):

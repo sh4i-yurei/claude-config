@@ -13,6 +13,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,12 +23,16 @@ import tomllib
 from issue import single_line
 
 BODY_LIMIT = 5_000_000
-# How far ahead of the service's clock a reading may be.
-AHEAD = timedelta(minutes=5)
+# The sender's clock kept pace between two readings when it moved this close to ours.
+KEPT_PACE = timedelta(minutes=1)
 # GitHub lists a new card seconds later, and a run that misses it makes a second one.
 REST = timedelta(seconds=10)
 AGAIN = timedelta(seconds=60)
-LIMIT_PAUSE = timedelta(seconds=60)
+# The guard stops a run that would end this many cards in use, and more than half of
+# them, until readings made an hour apart, with no longer gap than this, still say so.
+FEW = 10
+BELIEVED = timedelta(hours=1)
+GAP = timedelta(minutes=20)
 # Nothing is written once the last report or its reading is this old.
 QUIET = timedelta(minutes=10)
 OLD = timedelta(minutes=20)
@@ -182,6 +187,17 @@ def aged(before, reasons, now):
     }
 
 
+@dataclass(frozen=True)
+class Tries:
+    """How the tries at one board have gone."""
+
+    readable: bool
+    # The first and last of the failures in a row, and whether a write was among them.
+    first: datetime | None = None
+    last: datetime | None = None
+    writes: bool = False
+
+
 class Service:
     """The held reading, what is known from the runs, and the runs themselves."""
 
@@ -193,15 +209,27 @@ class Service:
         self.reading = None
         self.reported = None
         self.fresh = False
+        # When the held reading was made by this clock, and how far the sender's was off.
+        self.made = None
+        self.offset = None
         # When the held reading arrived, and when the one of this run did.
         self.arrived = None
         self.used = None
+        self.running = None
         self.filed = frozenset()
         self.begun = None
         # A card made just before a restart may not be listed yet.
         self.ended = now()
         self.pause_until = None
         self.limited = False
+        # For the health: when a board was last tried, when one was last read or a card
+        # begun, whether the token was missing, and each board's Tries.
+        self.tried = None
+        self.progress = now()
+        self.no_token = False
+        self.tries = {}
+        # For each board the guard stopped: (first, last, believed).
+        self.stops = {}
         # For each board: card -> (since, reason), and the work whose ending it wants.
         self.failing = {}
         self.wanted = {}
@@ -221,15 +249,25 @@ class Service:
         now = self.now()
         reading = report.reading
         with self.lock:
-            if reading:
-                if reading.read_at - now > AHEAD:
+            # The same reading again gets no younger, so only another one is looked at.
+            if reading and not (
+                self.reading and reading.read_at == self.reading.read_at
+            ):
+                try:
+                    made = now - (report.sent_at - reading.read_at)
+                except OverflowError:
                     return 400, {"error": "reading.read_at"}
-                if self.reading and reading.read_at < self.reading.read_at:
-                    return 409, {"error": "older"}
-                if not self.reading or reading.read_at > self.reading.read_at:
-                    self.reading = reading
-                    self.arrived = now
-                    self.fresh = True
+                offset = report.sent_at - now
+                if self.reading:
+                    if abs(offset - self.offset) <= KEPT_PACE:
+                        older = reading.read_at < self.reading.read_at
+                    else:
+                        older = made < self.made
+                    if older:
+                        return 409, {"error": "older"}
+                self.reading, self.made, self.offset = reading, made, offset
+                self.arrived = now
+                self.fresh = True
             self.filed = report.moves_filed
             self.reported = now
             return 200, self.answer(now)
@@ -276,9 +314,13 @@ class Service:
             ),
         }
 
-    def too_old(self, reading):
+    def too_old(self, made):
         now = self.now()
-        return now - self.reported >= QUIET or now - reading.read_at >= OLD
+        return now - self.reported >= QUIET or now - made >= OLD
+
+    def waiting(self, now):
+        """Say whether GitHub asked to be left alone for now."""
+        return self.pause_until is not None and now < self.pause_until
 
     def due(self):
         """Return the reading to write now, or None."""
@@ -288,34 +330,122 @@ class Service:
             if (
                 reading is None
                 or now - self.ended < REST
-                or (self.pause_until and now < self.pause_until)
+                or self.waiting(now)
                 or (not self.fresh and self.begun and now - self.begun < AGAIN)
-                or self.too_old(reading)
+                or self.too_old(self.made)
             ):
                 return None
             self.fresh = False
             self.begun = now
             self.used = self.arrived
+            # When this run's reading was made.
+            self.running = self.made
             return reading
 
     def step(self):
-        """Do one run, if one is due."""
+        """Do one run if one is due, and else look at the boards once a minute."""
         reading = self.due()
-        if reading is None:
+        now = self.now()
+        if reading is None and (
+            self.waiting(now) or (self.tried and now - self.tried < AGAIN)
+        ):
             return
         self.limited = False
         try:
-            self.run(reading)
+            if reading is None:
+                self.look()
+            else:
+                self.run(reading)
         except Exception as error:  # noqa: BLE001 - no fault ends the service
             log(f"the run failed: {type(error).__name__}")
         finally:
             with self.lock:
-                self.ended = self.now()
-                if self.limited:
-                    self.pause_until = self.ended + LIMIT_PAUSE
+                self.tried = self.now()
+                if reading is not None:
+                    self.ended = self.tried
 
-    def halted(self, reading):
-        return self.stop.is_set() or self.too_old(reading)
+    def halted(self):
+        return self.stop.is_set() or self.too_old(self.running)
+
+    def next_card(self):
+        """Say whether the run stops here; a card that it goes on to is progress."""
+        if self.halted():
+            return True
+        self.progressed()
+        return False
+
+    def board_read(self, seen):
+        """Note in `seen` when a run's board was read, and return that time."""
+        seen.append(self.now())
+        self.progressed()
+        return seen[-1]
+
+    def progressed(self):
+        """A board was read or a card begun."""
+        with self.lock:
+            self.progress = self.now()
+
+    def leave_alone(self, wait):
+        """Send GitHub nothing for the seconds that it asked for."""
+        if wait:
+            self.limited = True
+            with self.lock:
+                self.pause_until = self.now() + timedelta(seconds=wait)
+
+    def note(self, name, readable, outcome):
+        """Record a try: "failed", "failed write", "done" or only "seen"."""
+        with self.lock:
+            now = self.now()
+            before = self.tries.get(name, Tries(readable))
+            if outcome.startswith("failed"):
+                tries = Tries(
+                    readable,
+                    before.first or now,
+                    now,
+                    before.writes or outcome == "failed write",
+                )
+            # A look can't show that writing works again.
+            elif outcome == "done" or not before.writes:
+                tries = Tries(readable)
+            else:
+                tries = replace(before, readable=readable)
+            self.tries[name] = tries
+
+    def health(self):
+        """Return the status and answer of /healthz, from what is known."""
+        with self.lock:
+            now = self.now()
+            tries = list(self.tries.values())
+            every = len(tries) == len(self.settings.boards)
+            if self.no_token:
+                reason = "no GitHub token"
+            elif not tries:
+                reason = "no answer yet"
+            elif every and not any(each.readable for each in tries):
+                reason = "no board can be read"
+            elif every and all(
+                each.first and each.last - each.first >= LASTING for each in tries
+            ):
+                reason = "no board can be written"
+            elif now - self.progress >= LASTING:
+                reason = "standing still"
+            else:
+                return 200, {"status": "ok"}
+        return 503, {"status": reason}
+
+    def guard(self, name, gone, used):
+        """Say whether this board's run is stopped, because the reading looks wrong."""
+        if gone < FEW or gone * 2 <= used:
+            self.stops.pop(name, None)
+            return False
+        made = self.running
+        first, last, believed = self.stops.get(name, (made, made, False))
+        if not believed:
+            if made - last > GAP:
+                first = made
+            believed = made - first >= BELIEVED
+        self.stops[name] = (first, made, believed)
+        return not believed
 
     def misplaced(self, cards):
         """Split off the cards the settings leave out, and the work to leave alone."""
@@ -343,10 +473,44 @@ class Service:
         try:
             token = Path(self.settings.github_token_file).read_text("utf-8").strip()
         except (OSError, ValueError) as error:
+            self.no_token = True
             raise board_write.BoardError("the GitHub token can't be read") from error
+        self.no_token = not token
         if not token:
             raise board_write.BoardError("the GitHub token file is empty")
-        return {"env": {**os.environ, "GH_TOKEN": token}, "timeout": GH_SECONDS}
+        return {
+            "env": {**os.environ, "GH_TOKEN": token},
+            "timeout": GH_SECONDS,
+            "include_headers": True,
+        }
+
+    def look(self):
+        """Read each board and write nothing, to know that it still can be."""
+        try:
+            options = self.github_options()
+        except board_write.BoardError:
+            options = None
+        for board in self.settings.boards:
+            if self.stop.is_set() or self.limited:
+                return
+            if options is None:
+                self.note(board.name, False, "failed")
+                continue
+            address = {"owner": board.owner, "number": board.number}
+            try:
+                problems = board_write.look(address, self.settings.bot, options)
+            except board_write.BoardError as error:
+                log(f"{board.name}: can't be written: {error}")
+                self.note(board.name, False, "failed")
+                self.leave_alone(error.wait)
+            except Exception as error:  # noqa: BLE001 - the next board is still read
+                log(f"{board.name}: can't be read: {type(error).__name__}")
+                self.note(board.name, False, "failed")
+            else:
+                self.progressed()
+                if problems:
+                    log(f"{board.name}: can't be written: {', '.join(problems)}")
+                self.note(board.name, True, "failed" if problems else "seen")
 
     def run(self, reading):
         cards, lost, held = self.misplaced(reading.cards)
@@ -357,8 +521,10 @@ class Service:
         except board_write.BoardError as error:
             options, unusable = None, error
         for board in self.settings.boards:
-            if self.halted(reading):
+            if self.halted():
                 return
+            # When this board was read, once it has been.
+            read = []
             with self.lock:
                 filed = self.filed
             machine = {
@@ -378,20 +544,36 @@ class Service:
                     held | reading.held,
                     lambda project, item: reading.endings.get((project, item)),
                     dry_run=False,
-                    halted=lambda: self.halted(reading),
+                    halted=self.next_card,
                     options=options,
                     undo=filed | machine,
-                    clock=self.now,
+                    clock=partial(self.board_read, read),
+                    guard=lambda gone, used, name=board.name: self.guard(
+                        name, gone, used
+                    ),
                 )
             except board_write.BoardError as error:
                 self.board_failed(board.name, str(error))
-                self.limited = "rate limit" in str(error).lower()
+                # A look can show that a board is fit again, but not that it can be planned.
+                outcome = "failed write" if error.planning else "failed"
+                self.note(board.name, bool(read), outcome)
+                self.leave_alone(error.wait)
             except Exception as error:  # noqa: BLE001 - the next board is still written
                 self.board_failed(board.name, f"the run failed: {type(error).__name__}")
+                self.note(board.name, bool(read), "failed write")
             else:
+                if written.stopped:
+                    self.board_stopped(board.name, written.stopped)
+                    self.note(board.name, True, "seen")
+                    continue
                 self.board_written(board.name, written)
-                self.limited = written.rate_limited
-                self.judge_moves(board, written, reading, options)
+                if written.made or not written.plan.changes:
+                    outcome = "done"
+                else:
+                    outcome = "failed write" if written.failed else "seen"
+                self.note(board.name, True, outcome)
+                self.leave_alone(written.wait)
+                self.judge_moves(board, written, options)
             if self.limited:
                 return
 
@@ -401,6 +583,14 @@ class Service:
         with self.lock:
             before = self.failing.get(name, {})
             self.failing[name] = {**before, **aged(before, {"": reason}, self.now())}
+
+    def board_stopped(self, name, reason):
+        """The guard's board has that problem, and no ending is asked for."""
+        log(f"{name}: not written: {reason}")
+        with self.lock:
+            before = self.failing.get(name, {})
+            self.failing[name] = {**before, **aged(before, {"": reason}, self.now())}
+            self.wanted[name] = set()
 
     def board_written(self, name, written):
         if written.made or written.failed:
@@ -421,7 +611,7 @@ class Service:
             self.failing[name] = aged(before, reasons, self.now())
             self.wanted[name] = written.plan.unconfirmed
 
-    def judge_moves(self, board, written, reading, options):
+    def judge_moves(self, board, written, options):
         """Keep the sightings of this board's moves, and decide those that are sure."""
         before = self.moves.get(board.name, {})
         sightings = {}
@@ -439,14 +629,14 @@ class Service:
                 if not move.issue_url:
                     sighting = replace(sighting, request=True)
                 else:
-                    sighting = self.ask_who_moved(board, sighting, reading, options)
+                    sighting = self.ask_who_moved(board, sighting, options)
             sightings[move.name] = sighting
         with self.lock:
             self.moves[board.name] = sightings
 
-    def ask_who_moved(self, board, sighting, reading, options):
+    def ask_who_moved(self, board, sighting, options):
         """Read an issue's history once, unless GitHub has to be left alone."""
-        if self.limited or self.halted(reading):
+        if self.limited or self.halted():
             return sighting
         try:
             another = board_write.moved_by_another(sighting.move, board.owner, options)
@@ -458,7 +648,8 @@ class Service:
                 f"{board.name}: {sighting.move.card}: its history can't be read: "
                 f"{single_line(said)}"
             )
-            self.limited = "rate limit" in said.lower()
+            if isinstance(error, board_write.IssueError):
+                self.leave_alone(board_write.limit_wait(error))
             failed = sighting.failed or self.now()
             # A request too many is better than a card that stays wrong for good.
             given_up = self.now() - failed >= LASTING
@@ -502,6 +693,9 @@ class Handler(BaseHTTPRequestHandler):
         # Closing with data unread can lose the answer, so read before any refusal.
         body = self.rfile.read(int(length))
         settings = self.service.settings
+        # The health is for anybody who can reach the port, and isn't logged.
+        if self.command == "GET" and self.path == "/healthz":
+            return self.send(*self.service.health())
         if self.command != "POST" or self.path != "/v1/report":
             return self.refuse(404, {"error": "not found"})
         if self.headers.get("Host", "").lower() != settings.host.lower():

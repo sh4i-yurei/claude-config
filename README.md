@@ -40,8 +40,11 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
   them and asks how finished work ended. A card moved by hand is named in its answers once the move
   has stayed for a minute, and goes back to its place once a report says that a queue row for the
   move exists. An issue's card that the machine account or one of GitHub's rules moved goes back
-  without one. It never reads the queue. It holds the GitHub token, and accepts a report only from
-  a sender that shows a second token of its own.
+  without one. It writes nothing to a board when the reading would end most of the cards in use,
+  until readings an hour apart still say so, and it waits as long as GitHub asks. It looks at the
+  boards each minute also without reports, and `GET /healthz` says whether it works. It never reads
+  the queue. It holds the GitHub token, and accepts a report only from a sender that shows a second
+  token of its own.
 - `telemetry/`: a Podman Quadlet unit and an OpenTelemetry Collector config that keep Claude
   Code's `skill_activated` events, and nothing else, in one local file. See
   [Skill telemetry](#skill-telemetry).

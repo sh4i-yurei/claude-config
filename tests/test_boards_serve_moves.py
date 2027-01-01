@@ -439,7 +439,7 @@ def test_11_a_fault_in_asking_does_not_stop_the_other_boards(
     def odd(self, args, **options):
         done = answer(self, args, **options)
         if "url" in self.requests[-1]:
-            done.stdout = "[]"
+            done.stdout = "HTTP/2.0 200 OK\n\n[]"
         return done
 
     monkeypatch.setattr(FakeGitHub, "run", odd)

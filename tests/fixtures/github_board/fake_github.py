@@ -127,6 +127,8 @@ class FakeGitHub:
         self.refuse = {}
         self.before_read = {}
         self.built_in_status = None
+        # The headers of the answers, when they are asked for.
+        self.headers = {"X-Ratelimit-Remaining": "4999"}
         self.ticks = itertools.count(1)
 
     # What a test puts on the board, and what it reads back.
@@ -240,7 +242,8 @@ class FakeGitHub:
         assert args[:3] == ["gh", "api", "graphql"]
         assert not options.get("shell")
         values = {}
-        flags = iter(args[3:])
+        self.included = "--include" in args
+        flags = iter([each for each in args[3:] if each != "--include"])
         for flag, pair in zip(flags, flags, strict=True):
             name, _, value = pair.partition("=")
             assert flag in ("-f", "-F")
@@ -266,11 +269,16 @@ class FakeGitHub:
                     raise GraphQLError(message)
         return following(source, info, **given)
 
-    @staticmethod
-    def _answer(args, body):
+    def _answer(self, args, body):
         failed = bool(body.get("errors"))
         said = "\n".join(f"gh: {error['message']}" for error in body.get("errors", []))
-        return subprocess.CompletedProcess(args, int(failed), json.dumps(body), said)
+        head = ""
+        if self.included:
+            lines = [f"{name}: {value}\n" for name, value in self.headers.items()]
+            head = "HTTP/2.0 200 OK\n" + "".join(lines) + "\n"
+        return subprocess.CompletedProcess(
+            args, int(failed), head + json.dumps(body), said
+        )
 
     # What GitHub does with a request. The names are GitHub's.
 

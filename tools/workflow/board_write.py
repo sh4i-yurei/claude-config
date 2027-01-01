@@ -10,6 +10,10 @@ from board_report import IDENTITY
 from issue import IssueError, add_card, graphql, single_line
 
 STATUSES = ("Backlog", "Ready", "In progress", "Blocked", "Waiting on me", "Done")
+# An open issue's card in one of these is work that somebody is on.
+BUSY = ("In progress", "Blocked", "Waiting on me")
+# What is waited when GitHub names a limit and no time with it.
+LIMIT_SECONDS = 60
 RECORD = "Set by program"
 VARIABLE = re.compile(r"\$(\w+)")
 
@@ -90,6 +94,11 @@ OPERATIONS = {
 class BoardError(Exception):
     """A required board read or write prerequisite failed."""
 
+    # Seconds to leave GitHub alone, when a limit caused this.
+    wait = None
+    # The board was read, and what to write to it couldn't be worked out.
+    planning = False
+
 
 class MovedDuringWrite(Exception):
     """The card's status changed since the board was read."""
@@ -136,9 +145,12 @@ class Written:
     made: list
     failed: list
     untried: list
-    rate_limited: bool
+    # Seconds to leave GitHub alone, or None without a limit.
+    wait: int | None = None
     # When the board had been read, by the caller's clock.
     read_at: datetime | None = None
+    # Why the guard let nothing be planned or written.
+    stopped: str = ""
 
 
 def shorten(text, limit):
@@ -549,6 +561,55 @@ def make_plan(
     return plan
 
 
+def count_in_use(board_name, repositories, bot, nodes, cards, held):
+    """Count the cards in use, and those among them that the reading takes out of use."""
+    plan = Plan(board_name, repositories, bot, options={}, board_id="", undo=set())
+    drafts, issues = plan.collect(nodes)
+    works = {key_for(card) for card in cards} | held
+    on_issues = {card.issue for card in cards}
+    used = [
+        key not in works
+        for key, node in [*drafts.items(), *plan.duplicates]
+        if not node["isArchived"] and current(node, "status") != "Done"
+    ]
+    for (repository, number), node in issues.items():
+        closed = node["content"]["state"] == "CLOSED"
+        if node["isArchived"] or closed or current(node, "status") not in BUSY:
+            continue
+        short = repository.partition("/")[2]
+        used.append(
+            (short, number) not in on_issues and f"{short}#{number}" not in held
+        )
+    return sum(used), len(used)
+
+
+def limit_wait(error):
+    """Return the seconds to wait when this fault is a rate limit, or None."""
+    if error.wait:
+        return error.wait
+    return LIMIT_SECONDS if "rate limit" in str(error).lower() else None
+
+
+def failed_request(error):
+    fault = BoardError(single_line(str(error)))
+    fault.wait = limit_wait(error)
+    return fault
+
+
+def look(address, bot, options):
+    """Read one board without a plan and return what would keep it from being written."""
+    try:
+        viewer, board, _ = read_board(address["owner"], address["number"], options)
+    except IssueError as error:
+        raise failed_request(error) from error
+    if viewer != bot:
+        return [f"the GitHub account is {viewer}, not {bot}"]
+    problems = problems_with(board)
+    if not board["viewerCanUpdate"]:
+        problems.append(f"{bot} can't change it")
+    return problems
+
+
 class Writer:
     def __init__(self, board, gh):
         self.gh = gh
@@ -631,15 +692,18 @@ def write_board(
     options=None,
     undo=frozenset(),
     clock=lambda: None,
+    guard=None,
 ):
     """Make one board match the cards and return what was done.
 
     `ended` says how finished work ended, or None while that isn't known. `halted` is
     asked before each card. `options` reach every request to GitHub. A card moved by
     hand stays where it is unless `undo` has its move's name. `clock` gives the time
-    that the board was read at.
+    that the board was read at. `guard` is told how many cards in use the reading would
+    take out of use, and of how many; when it says so, nothing is planned or written.
     """
     options = options or {}
+    planning = False
     try:
         viewer, board, nodes = read_board(address["owner"], address["number"], options)
         read_at = clock()
@@ -651,6 +715,14 @@ def write_board(
                 problems.append(f"{bot} can't change it")
             if problems:
                 raise BoardError(f"{name} can't be written: {', '.join(problems)}")
+        if guard:
+            gone, used = count_in_use(name, repositories, bot, nodes, cards, held)
+            if guard(gone, used):
+                said = f"the reading would end {gone} of {used} cards in use"
+                return Written(
+                    problems, None, [], [], [], read_at=read_at, stopped=said
+                )
+        planning = True
         plan = make_plan(
             name,
             repositories,
@@ -664,15 +736,17 @@ def write_board(
             undo=undo,
         )
     except IssueError as error:
-        raise BoardError(single_line(str(error))) from error
+        fault = failed_request(error)
+        fault.planning = planning
+        raise fault from error
 
     made, failed, untried = [], [], []
     writer = None if dry_run else Writer(board, options)
-    rate_limited = False
+    wait = None
     for change in plan.changes:
         if dry_run:
             made.append(change)
-        elif rate_limited or halted():
+        elif wait or halted():
             untried.append(change)
         else:
             try:
@@ -681,10 +755,10 @@ def write_board(
                 plan.left.append(f"{change.label}: moved while it was being written")
             except IssueError as error:
                 failed.append((change, single_line(str(error))))
-                rate_limited = "rate limit" in str(error).lower()
+                wait = limit_wait(error)
             else:
                 made.append(change)
-    return Written(problems, plan, made, failed, untried, rate_limited, read_at)
+    return Written(problems, plan, made, failed, untried, wait, read_at)
 
 
 def sync(name, address, bot, repositories, cards, held, ended, dry_run):

@@ -3,6 +3,7 @@
 import argparse
 import base64
 from contextlib import redirect_stdout
+from email.utils import parsedate_to_datetime
 import io
 import ipaddress
 import json
@@ -27,12 +28,58 @@ from config import (
 class IssueError(Exception):
     """The input or a GitHub response cannot be used."""
 
+    # Seconds that GitHub asks to wait, when its headers were read and it named a limit.
+    wait = None
+
 
 def single_line(text):
     return " ".join(text.split())
 
 
-def gh(args, payload=None, graphql_errors=False, env=None, timeout=None):
+# GitHub's waiting time is kept between these.
+SHORTEST_WAIT, LONGEST_WAIT = 60, 3600
+
+
+def asked_wait(headers):
+    """Return the seconds an answer's headers ask to wait, within the bounds."""
+    seconds = headers.get("retry-after", "")
+    if re.fullmatch(r"[0-9]+", seconds):
+        seconds = int(seconds)
+    elif headers.get("x-ratelimit-remaining") == "0":
+        try:
+            reset = int(headers["x-ratelimit-reset"])
+            # GitHub's clock at the answer, because this machine's may be wrong.
+            seconds = reset - parsedate_to_datetime(headers["date"]).timestamp()
+        except (KeyError, ValueError):
+            seconds = 0
+    else:
+        seconds = 0
+    return min(max(seconds, SHORTEST_WAIT), LONGEST_WAIT)
+
+
+def split_answer(printed):
+    """Split what `gh --include` printed into the headers and the body."""
+    if not printed.startswith("HTTP/"):
+        return {}, printed
+    head, _, body = printed.partition("\n\n")
+    headers = {}
+    for line in head.split("\n")[1:]:
+        name, _, value = line.partition(":")
+        headers[name.lower()] = value.strip()
+    return headers, body
+
+
+def gh(
+    args,
+    payload=None,
+    graphql_errors=False,
+    env=None,
+    timeout=None,
+    include_headers=False,
+):
+    """Run `gh` and return its JSON; with headers, a fault says how long to wait."""
+    if include_headers:
+        args = [*args, "--include"]
     try:
         result = subprocess.run(
             ["gh", *args],
@@ -44,22 +91,31 @@ def gh(args, payload=None, graphql_errors=False, env=None, timeout=None):
         )
     except subprocess.TimeoutExpired as error:
         raise IssueError(f"gh gave no answer within {timeout} seconds") from error
+    headers, body = (
+        split_answer(result.stdout) if include_headers else ({}, result.stdout)
+    )
     if result.returncode:
+        message = None
         if graphql_errors:
             try:
-                response = json.loads(result.stdout)
+                response = json.loads(body)
             except json.JSONDecodeError:
                 response = None
             errors = response.get("errors") if isinstance(response, dict) else None
             if isinstance(errors, list):
-                raise IssueError("\n".join(error["message"] for error in errors))
-        raise IssueError(
-            result.stderr.strip()
-            or result.stdout.strip()
-            or f"gh exit {result.returncode}"
-        )
+                message = "\n".join(error["message"] for error in errors)
+        if message is None:
+            message = (
+                result.stderr.strip() or body.strip() or f"gh exit {result.returncode}"
+            )
+        fault = IssueError(message)
+        if include_headers and (
+            "retry-after" in headers or "rate limit" in message.lower()
+        ):
+            fault.wait = asked_wait(headers)
+        raise fault
     try:
-        return json.loads(result.stdout)
+        return json.loads(body)
     except json.JSONDecodeError as error:
         # A GraphQL request's arguments hold the text of the cards.
         said = args[:2] if args[:2] == ["api", "graphql"] else args
@@ -83,12 +139,18 @@ LINKED_BRANCHES_QUERY = "query($owner: String!, $name: String!, $number: Int!, $
 CLOSING_PULLS_QUERY = "query($owner: String!, $name: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $name) { issue(number: $number) { closedByPullRequestsReferences(first: 100, after: $cursor, includeClosedPrs: false) { pageInfo { hasNextPage endCursor } nodes { number state headRefName repository { nameWithOwner } } } } } }"
 
 
-def graphql(query, env=None, timeout=None, **variables):
+def graphql(query, env=None, timeout=None, include_headers=False, **variables):
     args = ["api", "graphql", "-f", f"query={query}"]
     for name, value in variables.items():
         if value is not None:
             args.extend(["-F" if type(value) is int else "-f", f"{name}={value}"])
-    return gh(args, graphql_errors=True, env=env, timeout=timeout)
+    return gh(
+        args,
+        graphql_errors=True,
+        env=env,
+        timeout=timeout,
+        include_headers=include_headers,
+    )
 
 
 # Cards are written through GraphQL: `gh project` asks for the board owner's type, which the
@@ -98,10 +160,15 @@ SET_CARD = "mutation($board: ID!, $item: ID!, $field: ID!, $option: String!) { u
 WRITER_QUERY = "query($owner: String!, $name: String!, $board: ID!) { viewer { login } node(id: $board) { ... on ProjectV2 { viewerCanUpdate } } repository(owner: $owner, name: $name) { id } }"
 
 
-def add_card(board_id, content_id, env=None, timeout=None):
+def add_card(board_id, content_id, env=None, timeout=None, include_headers=False):
     """Put an issue on a board and return its card's id; a card already there is returned."""
     response = graphql(
-        ADD_CARD, env=env, timeout=timeout, board=board_id, content=content_id
+        ADD_CARD,
+        env=env,
+        timeout=timeout,
+        include_headers=include_headers,
+        board=board_id,
+        content=content_id,
     )
     try:
         return response["data"]["addProjectV2ItemById"]["item"]["id"]

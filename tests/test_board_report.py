@@ -37,6 +37,7 @@ def test_01_the_example_is_read_whole(reports):
     reading = report.reading
 
     assert report.moves_filed == {"5f0c6a1d9e3b7c24"}
+    assert report.sent_at == datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
 
     assert reading.read_at == datetime(2026, 12, 30, 12, tzinfo=timezone.utc)
     assert [card.name for card in reading.cards] == ["alpha / one", "alpha / two", "q9"]
@@ -73,6 +74,12 @@ CARD = ("reading", "cards", 1)
         (("reading",), [], "reading"),
         (("version",), ..., "version"),
         (("extra",), 1, "extra"),
+        (("sent_at",), ..., "sent_at"),
+        (("sent_at",), None, "sent_at"),
+        (("sent_at",), 5, "sent_at"),
+        (("sent_at",), "today", "sent_at"),
+        (("sent_at",), "2026-12-30T12:00:00", "sent_at"),
+        (("sent_at",), "2026-12-30T11:59:59+00:00", "reading.read_at"),
         (("moves_filed",), ..., "moves_filed"),
         (("moves_filed",), "5f0c", "moves_filed"),
         (("moves_filed", 0), 5, "moves_filed[0]"),
