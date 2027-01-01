@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import sys
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -804,7 +805,7 @@ def test_11_a_fault_in_a_look_does_not_stop_it(writer, github, capsys, monkeypat
 
 
 def test_17_nobody_else_is_given_headers(program, github, monkeypatch):
-    issue, asked = program.board_write.graphql.__globals__, []
+    issue, asked = sys.modules["issue"], []
     answer = FakeGitHub.run
 
     def watches(self, args, **options):
@@ -813,8 +814,8 @@ def test_17_nobody_else_is_given_headers(program, github, monkeypatch):
 
     monkeypatch.setattr(FakeGitHub, "run", watches)
     github.refuse = {"viewer": LIMIT}
-    with pytest.raises(issue["IssueError"], match=f"^{LIMIT}$"):
-        issue["graphql"]("{ viewer { login } }")
+    with pytest.raises(issue.IssueError, match=f"^{LIMIT}$"):
+        issue.graphql("{ viewer { login } }")
     assert "--include" not in asked[0]
 
 
