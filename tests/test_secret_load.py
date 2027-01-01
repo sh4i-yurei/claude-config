@@ -598,6 +598,24 @@ class SecretLoadTests(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.bao.requests, [])
 
+    def test_vaultwarden_timeout_keeps_source_and_stops_before_write(self):
+        self.use_store()
+        original = self.source.read_bytes()
+        original_server = (self.root / "server.json").read_bytes()
+        link = self.root / "bin/bw"
+        link.unlink()
+        link.write_text("#!/bin/sh\nprintf 'PLANTED_SECRET\\n'\nexec sleep 5\n")
+        link.chmod(0o700)
+        with patch.object(vault_item, "BW_TIMEOUT_SECONDS", 0.5, create=True):
+            outcome = self.vw_load(VW, "--remove-source")
+        self.assertEqual(
+            outcome,
+            (1, "", "secret-load: bw sync failed: no answer in 0.5 seconds\n"),
+        )
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertEqual((self.root / "server.json").read_bytes(), original_server)
+        self.assertEqual(self.edits(), [])
+
     def test_vaultwarden_bw_vanishes_before_edit(self):
         self.use_store()
         self.environment["FAKE_BW_MODE"] = "vanish"

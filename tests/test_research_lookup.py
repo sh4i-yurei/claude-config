@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
@@ -51,6 +52,61 @@ class LookupTests(unittest.TestCase):
         environment.pop("BW_SESSION", None)
         environment.pop("BW_NOINTERACTION", None)
         return calls, environment
+
+    def hanging_program(self, name):
+        folder = self.root / name
+        folder.mkdir()
+        program = folder / name
+        program.write_text("#!/bin/sh\nprintf 'PLANTED_SECRET\\n'\nexec sleep 5\n")
+        program.chmod(0o700)
+        return folder, program
+
+    def test_bw_status_timeout_makes_all_items_unavailable(self):
+        folder, _ = self.hanging_program("bw")
+        config = {
+            "providers": {
+                "one": {"key_item": "First key"},
+                "two": {"key_item": "Second key"},
+            }
+        }
+        environment = {**os.environ, "PATH": f"{folder}:/usr/bin"}
+        with (
+            mock.patch.dict(os.environ, environment, clear=True),
+            mock.patch.object(lookup, "session_token", return_value="dummy-session"),
+            mock.patch.object(lookup, "BW_STATUS_TIMEOUT_SECONDS", 0.5, create=True),
+            mock.patch.object(lookup, "credential") as read,
+        ):
+            started = time.monotonic()
+            actual = lookup.credential_statuses(config)
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual(
+            actual,
+            (
+                False,
+                {
+                    "First key": {"available": False, "reason": "session unavailable"},
+                    "Second key": {"available": False, "reason": "session unavailable"},
+                },
+            ),
+        )
+        read.assert_not_called()
+
+    def test_help_timeout_counts_as_no_output(self):
+        folder, _ = self.hanging_program("tool")
+        man = folder / "man"
+        man.write_text("#!/bin/sh\nexit 1\n")
+        man.chmod(0o700)
+        with (
+            mock.patch.dict(
+                os.environ, {**os.environ, "PATH": f"{folder}:/usr/bin"}, clear=True
+            ),
+            mock.patch.object(lookup, "HELP_TIMEOUT_SECONDS", 0.5, create=True),
+        ):
+            started = time.monotonic()
+            actual = lookup.help_lookup(["tool"])
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual(actual["status"], "error")
+        self.assertEqual(actual["tried"][-1]["status"], "error")
 
     def response(
         self,

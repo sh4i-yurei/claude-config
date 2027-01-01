@@ -35,6 +35,8 @@ VAULT_SEARCH_ROOTS = (
     "60_Operational_Manual",
 )
 HELP_NAME = re.compile(r"^[A-Za-z0-9._+-]+$")
+HELP_TIMEOUT_SECONDS = 10
+BW_STATUS_TIMEOUT_SECONDS = 30
 FRESHNESS_DAYS = {
     "eol": 7,
     "pkg": 1,
@@ -575,9 +577,18 @@ def help_lookup(arguments: list[str]) -> dict[str, Any]:
     selected = man.stdout if man.returncode == 0 and man.stdout else ""
     selected_source = "man"
     if not selected:
-        help_result = subprocess.run(
-            [executable, "--help"], capture_output=True, text=True, check=False
-        )
+        try:
+            help_result = subprocess.run(
+                [executable, "--help"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=HELP_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            help_result = subprocess.CompletedProcess(
+                [executable, "--help"], 124, stdout="", stderr=""
+            )
         selected = help_result.stdout or help_result.stderr
         selected_source = f"{command} --help"
         attempts.append(
@@ -622,9 +633,20 @@ def credential_statuses(
             for item in items
         }
     env = {**os.environ, "BW_SESSION": token, "BW_NOINTERACTION": "true"}
-    status = subprocess.run(
-        ["bw", "status"], env=env, capture_output=True, text=True, check=False
-    )
+    try:
+        status = subprocess.run(
+            ["bw", "status"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=BW_STATUS_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return False, {
+            item: {"available": False, "reason": "session unavailable"}
+            for item in items
+        }
     try:
         status_payload = json.loads(status.stdout)
         unlocked = (
