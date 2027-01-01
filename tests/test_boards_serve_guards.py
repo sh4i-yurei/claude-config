@@ -890,3 +890,54 @@ def test_03_a_stopped_run_says_why_in_the_log(writer, github, capsys):
     assert capsys.readouterr().out == (
         "Zebra: not written: the reading would end 10 of 10 cards in use\n"
     )
+
+
+def test_19_faults_far_apart_are_no_row_of_failures(writer, github):
+    writer.send(card())
+    github.refuse = {"projectId": "Bad gateway"}
+    writer.send(card(status="Blocked"))
+    quiet(writer, 12)
+    github.refuse = {}
+    quiet(writer, 480)
+    assert health(writer) == WELL
+
+    github.refuse = {"repositoryOwner": "Bad gateway"}
+    tick(writer, minutes=1)
+    assert health(writer) == fails("no board can be read")
+    github.refuse = {}
+    quiet(writer, 60)
+    assert health(writer) == WELL
+
+
+def test_19_a_run_that_fails_while_reading_is_ended_by_a_look(
+    writer, github, monkeypatch
+):
+    def odd(self, args, **options):
+        return subprocess.CompletedProcess(args, 0, "HTTP/2.0 200 OK\n\n[]", "")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FakeGitHub, "run", odd)
+        writer.send(card())
+        # Until the reading is too old for another run.
+        quiet(writer, 11)
+    quiet(writer, 60)
+    assert health(writer) == WELL
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FakeGitHub, "run", odd)
+        tick(writer, minutes=1)
+    assert health(writer) == fails("no board can be read")
+    tick(writer, minutes=1)
+    assert health(writer) == WELL
+
+
+def test_19_a_look_does_not_end_failed_writes_that_a_failed_look_interrupted(
+    writer, github
+):
+    github.refuse = {"projectId": "Bad gateway"}
+    lasting(writer, card())
+    github.refuse = {"repositoryOwner": "Bad gateway"}
+    quiet(writer, 12)
+    github.refuse = {}
+    quiet(writer, 2)
+    assert health(writer) == fails("no board can be written")

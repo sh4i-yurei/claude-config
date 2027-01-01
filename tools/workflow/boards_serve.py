@@ -192,10 +192,20 @@ class Tries:
     """How the tries at one board have gone."""
 
     readable: bool
-    # The first and last of the failures in a row, and whether a write was among them.
-    first: datetime | None = None
-    last: datetime | None = None
-    writes: bool = False
+    # The (first, last) of the failures in a row to open the board, which is to read it
+    # and find it fit to write, and of the failures to write it. A look ends only the first.
+    opening: tuple | None = None
+    writing: tuple | None = None
+
+    def unwritable(self):
+        return any(
+            row and row[1] - row[0] >= LASTING for row in (self.opening, self.writing)
+        )
+
+
+def longer(row, now):
+    """Add a failure at `now` to a row of them."""
+    return (row[0] if row else now), now
 
 
 class Service:
@@ -393,22 +403,19 @@ class Service:
                 self.pause_until = self.now() + timedelta(seconds=wait)
 
     def note(self, name, readable, outcome):
-        """Record a try: "failed", "failed write", "done" or only "seen"."""
+        """Record a try: "not opened", "failed write", "done" or only "seen"."""
         with self.lock:
             now = self.now()
-            before = self.tries.get(name, Tries(readable))
-            if outcome.startswith("failed"):
-                tries = Tries(
-                    readable,
-                    before.first or now,
-                    now,
-                    before.writes or outcome == "failed write",
-                )
-            # A look can't show that writing works again.
-            elif outcome == "done" or not before.writes:
-                tries = Tries(readable)
+            tries = replace(self.tries.get(name, Tries(readable)), readable=readable)
+            if outcome == "not opened":
+                tries = replace(tries, opening=longer(tries.opening, now))
+            elif outcome == "failed write":
+                tries = replace(tries, opening=None, writing=longer(tries.writing, now))
             else:
-                tries = replace(before, readable=readable)
+                tries = replace(tries, opening=None)
+                # A look can't show that writing works again.
+                if outcome == "done":
+                    tries = replace(tries, writing=None)
             self.tries[name] = tries
 
     def health(self):
@@ -423,9 +430,7 @@ class Service:
                 reason = "no answer yet"
             elif every and not any(each.readable for each in tries):
                 reason = "no board can be read"
-            elif every and all(
-                each.first and each.last - each.first >= LASTING for each in tries
-            ):
+            elif every and all(each.unwritable() for each in tries):
                 reason = "no board can be written"
             elif now - self.progress >= LASTING:
                 reason = "standing still"
@@ -494,23 +499,23 @@ class Service:
             if self.stop.is_set() or self.limited:
                 return
             if options is None:
-                self.note(board.name, False, "failed")
+                self.note(board.name, False, "not opened")
                 continue
             address = {"owner": board.owner, "number": board.number}
             try:
                 problems = board_write.look(address, self.settings.bot, options)
             except board_write.BoardError as error:
                 log(f"{board.name}: can't be written: {error}")
-                self.note(board.name, False, "failed")
+                self.note(board.name, False, "not opened")
                 self.leave_alone(error.wait)
             except Exception as error:  # noqa: BLE001 - the next board is still read
                 log(f"{board.name}: can't be read: {type(error).__name__}")
-                self.note(board.name, False, "failed")
+                self.note(board.name, False, "not opened")
             else:
                 self.progressed()
                 if problems:
                     log(f"{board.name}: can't be written: {', '.join(problems)}")
-                self.note(board.name, True, "failed" if problems else "seen")
+                self.note(board.name, True, "not opened" if problems else "seen")
 
     def run(self, reading):
         cards, lost, held = self.misplaced(reading.cards)
@@ -555,12 +560,13 @@ class Service:
             except board_write.BoardError as error:
                 self.board_failed(board.name, str(error))
                 # A look can show that a board is fit again, but not that it can be planned.
-                outcome = "failed write" if error.planning else "failed"
+                outcome = "failed write" if error.planning else "not opened"
                 self.note(board.name, bool(read), outcome)
                 self.leave_alone(error.wait)
             except Exception as error:  # noqa: BLE001 - the next board is still written
                 self.board_failed(board.name, f"the run failed: {type(error).__name__}")
-                self.note(board.name, bool(read), "failed write")
+                outcome = "failed write" if read else "not opened"
+                self.note(board.name, bool(read), outcome)
             else:
                 if written.stopped:
                     self.board_stopped(board.name, written.stopped)
