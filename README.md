@@ -41,10 +41,14 @@ The setup Claude Code loads on my machines: the skills, hooks and rules it reads
   has stayed for a minute, and goes back to its place once a report says that a queue row for the
   move exists. An issue's card that the machine account or one of GitHub's rules moved goes back
   without one. It writes nothing to a board when the reading would end most of the cards in use,
-  until readings an hour apart still say so, and it waits as long as GitHub asks. It looks at the
-  boards each minute also without reports, and `GET /healthz` says whether it works. It never reads
-  the queue. It holds the GitHub token, and accepts a report only from a sender that shows a second
-  token of its own.
+  until readings an hour apart still say so, and it waits as long as GitHub asks. A board's title
+  ends in the time at which it was last right, such as `(updated 30 Dec 16:30 UTC)`, and the rest
+  of the title can be edited by hand. Its header, the newest status update, says On track, At risk
+  with what has been wrong for 15 minutes, or Inactive once nothing is written any more. Somebody
+  else's update is never changed. It looks at the boards each minute also without reports, and
+  `GET /healthz` says whether it works. It never reads the queue. It holds the GitHub token, and
+  accepts a report only from a sender that shows a second token of its own. `boards.py write`
+  leaves a board's title and header alone.
 - `telemetry/`: a Podman Quadlet unit and an OpenTelemetry Collector config that keep Claude
   Code's `skill_activated` events, and nothing else, in one local file. See
   [Skill telemetry](#skill-telemetry).

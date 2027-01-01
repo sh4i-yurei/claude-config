@@ -13,7 +13,6 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -44,6 +43,40 @@ REPORT_TIME = timedelta(seconds=10)
 GH_SECONDS = 20
 STOP_SECONDS = 25
 TICK_SECONDS = 0.1
+
+# The title is the board's name, and ends in the time at which it was last right.
+TITLE_LIMIT = 1024
+MONTHS = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+]
+ENDING = re.compile(
+    rf" ?\(updated (\d{{1,2}} (?:{'|'.join(MONTHS)}) \d\d:\d\d UTC)\)\s*\Z"
+)
+# The header is the board's newest status update. GitHub's limit for its text isn't known.
+TEXT_LIMIT = 1000
+NAME_LIMIT = 300
+UP_TO_DATE = ("ON_TRACK", "Up to date.")
+NO_ROOM = "the title has no room for the time"
+LATE = "the title is late"
+TITLE_FAILED = "the title can't be written"
+HEADER_FAILED = "the header can't be written"
+UNWRITABLE = "the board can't be written"
+UNPLANNABLE = "the board can't be planned"
+TOO_MANY = "the reading would end too many cards"
+RUN_FAILED = "the run failed"
+UNKNOWN_END = "how it ended isn't known yet"
+MOVED = "moved while it was being written"
 
 
 class SettingsError(Exception):
@@ -179,12 +212,73 @@ def utc_now():
     return datetime.now(timezone.utc)
 
 
-def aged(before, reasons, now):
+@dataclass(frozen=True)
+class Problem:
+    """Something that is wrong, and since when it has been without a break."""
+
+    since: datetime
+    reason: str
+    # What the header says of a problem of the board itself; a card is named instead.
+    phrase: str = ""
+
+
+def aged(before, reasons, now, phrase=""):
     """Give each problem the time since which it has lasted without a break."""
     return {
-        key: (before[key][0] if key in before else now, reason)
+        key: Problem(before[key].since if key in before else now, reason, phrase)
         for key, reason in reasons.items()
     }
+
+
+def stamp_of(made):
+    """Write a time as the title and the header show it."""
+    made = made.astimezone(timezone.utc)
+    return f"{made.day} {MONTHS[made.month - 1]} {made:%H:%M} UTC"
+
+
+def split_title(title):
+    """Return a title without its ending, and the time that the ending says."""
+    found = ENDING.search(title)
+    return (title[: found.start()], found[1]) if found else (title, "")
+
+
+def titled(title, stamp):
+    """Return the title with this time in its ending, and all else as it was."""
+    ending = f"(updated {stamp})"
+    base = split_title(title)[0]
+    return f"{base} {ending}" if base else ending
+
+
+def in_code(name):
+    """Show a card's name as code, in which an `@name` notifies nobody."""
+    name = board_write.shorten(name, NAME_LIMIT)
+    return f"`{name.replace('`', chr(39))}`"
+
+
+def at_risk(problems):
+    """Name what is wrong in an order that no reason can change."""
+    named = sorted({problem.phrase for card, problem in problems if not card})
+    named += [in_code(card) for card in sorted({card for card, _ in problems if card})]
+    start = "Not right for 15 minutes or more: "
+    text = start + "; ".join(named)
+    if len(text) > TEXT_LIMIT:
+        while len(start + "; ".join([*named, "and more"])) > TEXT_LIMIT:
+            named.pop()
+        text = start + "; ".join([*named, "and more"])
+    return "AT_RISK", text
+
+
+def inactive(title):
+    """Say that nothing is written any more, and since when the title says so."""
+    since = split_title(title)[1]
+    if since:
+        text = f"Not updated since {since}. The cards show the work as it was then."
+    else:
+        text = (
+            "Not updated, and the title doesn't say since when. "
+            "The cards may show the work as it was before."
+        )
+    return "INACTIVE", text
 
 
 @dataclass(frozen=True)
@@ -230,6 +324,7 @@ class Service:
         self.begun = None
         # A card made just before a restart may not be listed yet.
         self.ended = now()
+        self.started = self.ended
         self.pause_until = None
         self.limited = False
         # For the health: when a board was last tried, when one was last read or a card
@@ -240,12 +335,19 @@ class Service:
         self.tries = {}
         # For each board the guard stopped: (first, last, believed).
         self.stops = {}
-        # For each board: card -> (since, reason), and the work whose ending it wants.
+        # For each board: card -> Problem, "" for the board itself, and the work whose
+        # ending it wants.
         self.failing = {}
         self.wanted = {}
+        # For each board: "title" or "header" -> Problem, until that one succeeds.
+        self.unsigned = {}
+        # For each board: when the first run began that didn't get its title right.
+        self.late = {}
+        # The boards that the guard stopped in their last run.
+        self.guarded = set()
         # For each board: a move's name -> its Sighting.
         self.moves = {}
-        # Cards the settings leave out: (board, card) -> (since, reason).
+        # Cards the settings leave out: (board, card) -> Problem.
         self.lost = {}
 
     def take(self, body):
@@ -259,6 +361,9 @@ class Service:
         now = self.now()
         reading = report.reading
         with self.lock:
+            # While nothing may be written the title can't be late.
+            if self.reading and self.too_old(self.made):
+                self.late.clear()
             # The same reading again gets no younger, so only another one is looked at.
             if reading and not (
                 self.reading and reading.read_at == self.reading.read_at
@@ -282,13 +387,28 @@ class Service:
             self.reported = now
             return 200, self.answer(now)
 
+    def problems_of(self, name):
+        """Return (card, Problem) for all that is wrong with a board, also if new."""
+        cards = dict(self.failing.get(name, {}))
+        for (board, card), problem in self.lost.items():
+            if board == name:
+                cards[card] = problem
+        problems = list(cards.items())
+        problems += [("", problem) for problem in self.unsigned.get(name, {}).values()]
+        # A board that the guard stops says that, and not that its title is late.
+        if name in self.late and name not in self.guarded:
+            problems.append(("", Problem(self.late[name], LATE, LATE)))
+        return problems
+
     def answer(self, now):
-        known = {
-            (board, card): problem
-            for board, cards in self.failing.items()
-            for card, problem in cards.items()
-        }
-        known.update(self.lost)
+        names = {board.name for board in self.settings.boards}
+        names.update(board for board, _ in self.lost)
+        known = sorted(
+            (name, card, problem.since, problem.reason)
+            for name in names
+            for card, problem in self.problems_of(name)
+            if now - problem.since >= LASTING
+        )
         wanted = set().union(*self.wanted.values())
         sightings = [
             (board, sighting)
@@ -314,8 +434,7 @@ class Service:
             ],
             "problems": [
                 {"board": board, "card": card, "reason": reason}
-                for (board, card), (since, reason) in sorted(known.items())
-                if now - since >= LASTING
+                for board, card, _, reason in known
             ],
             "moves": sorted(moves, key=lambda move: (move["board"], move["card"])),
             # No reading has arrived that could have been made after the first sighting.
@@ -377,18 +496,16 @@ class Service:
     def halted(self):
         return self.stop.is_set() or self.too_old(self.running)
 
+    def cut_off(self):
+        """Say whether nothing may be written to any board any more."""
+        return self.stop.is_set() or self.too_old(self.made)
+
     def next_card(self):
         """Say whether the run stops here; a card that it goes on to is progress."""
         if self.halted():
             return True
         self.progressed()
         return False
-
-    def board_read(self, seen):
-        """Note in `seen` when a run's board was read, and return that time."""
-        seen.append(self.now())
-        self.progressed()
-        return seen[-1]
 
     def progressed(self):
         """A board was read or a card begun."""
@@ -490,7 +607,7 @@ class Service:
         }
 
     def look(self):
-        """Read each board and write nothing, to know that it still can be."""
+        """Read each board, to know that it still can be written, and set its header."""
         try:
             options = self.github_options()
         except board_write.BoardError:
@@ -503,7 +620,8 @@ class Service:
                 continue
             address = {"owner": board.owner, "number": board.number}
             try:
-                problems = board_write.look(address, self.settings.bot, options)
+                opened = board_write.open_board(address, self.settings.bot, options)
+                faults = opened.faults()
             except board_write.BoardError as error:
                 log(f"{board.name}: can't be written: {error}")
                 self.note(board.name, False, "not opened")
@@ -513,89 +631,229 @@ class Service:
                 self.note(board.name, False, "not opened")
             else:
                 self.progressed()
-                if problems:
-                    log(f"{board.name}: can't be written: {', '.join(problems)}")
-                self.note(board.name, True, "not opened" if problems else "seen")
+                if faults:
+                    log(f"{board.name}: can't be written: {', '.join(faults)}")
+                self.note(board.name, True, "not opened" if faults else "seen")
+                self.sign(board.name, opened, self.header_of_a_look)
 
     def run(self, reading):
         cards, lost, held = self.misplaced(reading.cards)
         with self.lock:
             self.lost = aged(self.lost, lost, self.now())
+            # Each title is late from now on, until a run gets it right.
+            for board in self.settings.boards:
+                self.late.setdefault(board.name, self.begun)
         try:
             options, unusable = self.github_options(), None
         except board_write.BoardError as error:
             options, unusable = None, error
         for board in self.settings.boards:
-            if self.halted():
+            # A run whose own reading is old goes on: it writes no card and no title,
+            # and a board that no run reaches can still say so in its header.
+            if self.cut_off():
                 return
-            # When this board was read, once it has been.
-            read = []
-            with self.lock:
-                filed = self.filed
-            machine = {
-                name
-                for name, sighting in self.moves.get(board.name, {}).items()
-                if sighting.request is False
-            }
-            try:
-                if unusable:
-                    raise unusable
-                written = board_write.write_board(
-                    board.name,
-                    {"owner": board.owner, "number": board.number},
-                    self.settings.bot,
-                    dict.fromkeys(board.repositories, board.name),
-                    cards,
-                    held | reading.held,
-                    lambda project, item: reading.endings.get((project, item)),
-                    dry_run=False,
-                    halted=self.next_card,
-                    options=options,
-                    undo=filed | machine,
-                    clock=partial(self.board_read, read),
-                    guard=lambda gone, used, name=board.name: self.guard(
-                        name, gone, used
-                    ),
-                )
-            except board_write.BoardError as error:
-                self.board_failed(board.name, str(error))
-                # A look can show that a board is fit again, but not that it can be planned.
-                outcome = "failed write" if error.planning else "not opened"
-                self.note(board.name, bool(read), outcome)
-                self.leave_alone(error.wait)
-            except Exception as error:  # noqa: BLE001 - the next board is still written
-                self.board_failed(board.name, f"the run failed: {type(error).__name__}")
-                outcome = "failed write" if read else "not opened"
-                self.note(board.name, bool(read), outcome)
-            else:
-                if written.stopped:
-                    self.board_stopped(board.name, written.stopped)
-                    self.note(board.name, True, "seen")
-                    continue
-                self.board_written(board.name, written)
-                if written.made or not written.plan.changes:
-                    outcome = "done"
-                else:
-                    outcome = "failed write" if written.failed else "seen"
-                self.note(board.name, True, outcome)
-                self.leave_alone(written.wait)
-                self.judge_moves(board, written, options)
+            self.run_board(board, reading, cards, held, options, unusable)
             if self.limited:
                 return
 
-    def board_failed(self, name, reason):
+    def run_board(self, board, reading, cards, held, options, unusable):
+        """Write one board: its cards, then its title, then its header."""
+        opened = written = None
+        try:
+            if unusable:
+                raise unusable
+            address = {"owner": board.owner, "number": board.number}
+            opened = board_write.open_board(address, self.settings.bot, options)
+            read_at = self.now()
+            self.progressed()
+            written = self.write_cards(board, opened, reading, cards, held)
+        except board_write.BoardError as error:
+            phrase = UNPLANNABLE if error.planning else UNWRITABLE
+            self.board_failed(board.name, str(error), phrase)
+            # A look can show that a board is fit again, but not that it can be planned.
+            outcome = "failed write" if error.planning else "not opened"
+            self.note(board.name, opened is not None, outcome)
+            self.leave_alone(error.wait)
+        except Exception as error:  # noqa: BLE001 - the next board is still written
+            reason = f"{RUN_FAILED}: {type(error).__name__}"
+            self.board_failed(board.name, reason, RUN_FAILED)
+            outcome = "failed write" if opened else "not opened"
+            self.note(board.name, opened is not None, outcome)
+        if opened is None:
+            return
+        right = written is not None and self.all_cards_right(written)
+        if written and not written.stopped:
+            try:
+                self.judge_moves(board, written, read_at, options)
+            except Exception as error:  # noqa: BLE001 - the board still gets its header
+                right = False
+                log(f"{board.name}: its moves can't be judged: {type(error).__name__}")
+        self.sign(board.name, opened, self.header_of_a_run, write_title=right)
+
+    def write_cards(self, board, opened, reading, cards, held):
+        """Write a board's cards and record what came of it."""
+        name = board.name
+        with self.lock:
+            filed = self.filed
+        machine = {
+            move
+            for move, sighting in self.moves.get(name, {}).items()
+            if sighting.request is False
+        }
+        written = board_write.write_board(
+            name,
+            opened,
+            dict.fromkeys(board.repositories, name),
+            cards,
+            held | reading.held,
+            lambda project, item: reading.endings.get((project, item)),
+            dry_run=False,
+            halted=self.next_card,
+            undo=filed | machine,
+            guard=lambda gone, used: self.guard(name, gone, used),
+        )
+        if written.stopped:
+            self.board_stopped(name, written.stopped)
+            self.note(name, True, "seen")
+            return written
+        self.board_written(name, written)
+        if written.made or not written.plan.changes:
+            outcome = "done"
+        else:
+            outcome = "failed write" if written.failed else "seen"
+        self.note(name, True, outcome)
+        self.leave_alone(written.wait)
+        return written
+
+    def all_cards_right(self, written):
+        """Say whether the whole reading is on the board."""
+        return not (
+            written.stopped
+            or written.failed
+            or written.untried
+            or written.moved
+            or written.plan.waiting
+        )
+
+    def sign(self, name, opened, header, write_title=False):
+        """Write what the board says of itself, where that is allowed."""
+        try:
+            if not opened.may_be_signed():
+                # A title that may not be written isn't late.
+                with self.lock:
+                    self.late.pop(name, None)
+                return
+            right = write_title and self.write_title(name, opened)
+            if self.stop.is_set() or self.limited:
+                return
+            wanted = header(name, opened, right)
+            if wanted:
+                self.write_header(name, opened, wanted)
+        except Exception as error:  # noqa: BLE001 - the next board is still written
+            self.sign_failed(name, "header", HEADER_FAILED, error)
+
+    def write_title(self, name, opened):
+        """Put the run's time into the title, and say whether it is there now."""
+        stamp = stamp_of(self.running)
+        try:
+            title = titled(opened.title(), stamp)
+            if title != opened.title() and len(title) <= TITLE_LIMIT:
+                if self.halted() or self.limited:
+                    return False
+                # Somebody may have edited it while the cards were written.
+                opened.read_signs()
+                title = titled(opened.title(), stamp)
+            if title != opened.title():
+                if len(title) > TITLE_LIMIT:
+                    log(f"{name}: {NO_ROOM}")
+                    self.sign_problem(name, "title", NO_ROOM, NO_ROOM)
+                    return False
+                if self.halted():
+                    return False
+                opened.set_title(title)
+        except Exception as error:  # noqa: BLE001 - the header is still written
+            self.sign_failed(name, "title", TITLE_FAILED, error)
+            return False
+        with self.lock:
+            self.unsigned.get(name, {}).pop("title", None)
+            self.late.pop(name, None)
+        return True
+
+    def header_of_a_run(self, name, opened, right):
+        """Return the (status, text) to show after a run, or None to leave it."""
+        # A run that outlasts its sender or its newest reading leaves this to a look.
+        if self.too_old(self.made):
+            return None
+        now = self.now()
+        with self.lock:
+            # The header's own failure doesn't count, or it would never say On track.
+            own = self.unsigned.get(name, {}).get("header")
+            problems = [
+                (card, problem)
+                for card, problem in self.problems_of(name)
+                if problem is not own
+            ]
+        lasting = [each for each in problems if now - each[1].since >= LASTING]
+        if lasting:
+            return at_risk(lasting)
+        return UP_TO_DATE if right and not problems else None
+
+    def header_of_a_look(self, name, opened, right):
+        """Return Inactive when nothing may be written any more, or None to leave it."""
+        # A look comes without a run only then, or before the first reading.
+        if self.made is None:
+            stopped = self.now() - self.started >= QUIET
+        else:
+            stopped = self.too_old(self.made)
+        return inactive(opened.title()) if stopped else None
+
+    def write_header(self, name, opened, wanted):
+        """Make the newest status update say `wanted`, and change nobody else's."""
+        newest = opened.newest_update()
+        own = newest and (newest["creator"] or {}).get("login") == self.settings.bot
+        try:
+            if own:
+                if (newest["status"], newest["body"]) != wanted:
+                    opened.change_update(newest["id"], *wanted)
+            elif newest is None or wanted != UP_TO_DATE:
+                opened.add_update(*wanted)
+        except Exception as error:  # noqa: BLE001 - it is tried again
+            self.sign_failed(name, "header", HEADER_FAILED, error)
+            return
+        with self.lock:
+            self.unsigned.get(name, {}).pop("header", None)
+
+    def sign_failed(self, name, sign, phrase, error):
+        """Record that the title or the header couldn't be written."""
+        said = type(error).__name__
+        if isinstance(error, board_write.IssueError):
+            said = single_line(str(error))
+            self.leave_alone(board_write.limit_wait(error))
+        reason = f"{phrase}: {said}"
+        log(f"{name}: {reason}")
+        self.sign_problem(name, sign, reason, phrase)
+
+    def sign_problem(self, name, sign, reason, phrase):
+        with self.lock:
+            signs = self.unsigned.setdefault(name, {})
+            signs.update(aged(signs, {sign: reason}, self.now(), phrase))
+
+    def board_failed(self, name, reason, phrase):
         """A board that couldn't be written keeps what was known about its cards."""
         log(f"{name}: not written: {reason}")
         with self.lock:
+            self.guarded.discard(name)
             before = self.failing.get(name, {})
-            self.failing[name] = {**before, **aged(before, {"": reason}, self.now())}
+            self.failing[name] = {
+                **before,
+                **aged(before, {"": reason}, self.now(), phrase),
+            }
 
     def board_stopped(self, name, reason):
         """The guard's board has that problem, and no ending is asked for."""
-        log(f"{name}: not written: {reason}")
+        self.board_failed(name, reason, TOO_MANY)
         with self.lock:
-            before = self.failing.get(name, {})
-            self.failing[name] = {**before, **aged(before, {"": reason}, self.now())}
+            self.guarded.add(name)
             self.wanted[name] = set()
 
     def board_written(self, name, written):
@@ -607,29 +865,29 @@ class Service:
                 f"{name}: {len(written.made)} changed, {len(written.failed)} failed{said}"
             )
         with self.lock:
+            self.guarded.discard(name)
             before = self.failing.get(name, {})
             reasons = dict(written.plan.problems)
+            reasons.update(dict.fromkeys(written.plan.waiting, UNKNOWN_END))
+            reasons.update((change.card, MOVED) for change in written.moved)
             reasons.update((change.card, reason) for change, reason in written.failed)
             # A card the run didn't reach keeps the problem it had.
             for change in written.untried:
                 if change.card in before:
-                    reasons[change.card] = before[change.card][1]
+                    reasons[change.card] = before[change.card].reason
             self.failing[name] = aged(before, reasons, self.now())
             self.wanted[name] = written.plan.unconfirmed
 
-    def judge_moves(self, board, written, options):
+    def judge_moves(self, board, written, read_at, options):
         """Keep the sightings of this board's moves, and decide those that are sure."""
         before = self.moves.get(board.name, {})
         sightings = {}
         for move in written.plan.moves:
             old = before.get(move.name)
             if old is None:
-                sightings[move.name] = Sighting(move, written.read_at)
+                sightings[move.name] = Sighting(move, read_at)
                 continue
-            sure = (
-                written.read_at - old.seen >= SURE
-                and self.used - old.seen >= REPORT_TIME
-            )
+            sure = read_at - old.seen >= SURE and self.used - old.seen >= REPORT_TIME
             sighting = replace(old, move=move)
             if sure and sighting.request is None:
                 if not move.issue_url:

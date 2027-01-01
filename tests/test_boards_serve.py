@@ -596,7 +596,10 @@ def test_14_a_finish_that_fails_is_tried_again_and_becomes_a_problem(
         asked = writer.wanted()
         writer.send(endings=[(item, "finished") for item in asked])
         assert minute == 0 or asked == ["one"]
-    assert writer.problems() == [("Zebra", "alpha / one (draft)", "No thanks")]
+    assert writer.problems() == [
+        ("Zebra", "", "the title is late"),
+        ("Zebra", "alpha / one (draft)", "No thanks"),
+    ]
 
     github.refuse = {}
     writer.send(endings=[("one", "finished")])
@@ -666,6 +669,7 @@ def test_17_a_board_that_cannot_be_read_keeps_its_earlier_problems(
         writer.send(card())
 
     assert writer.problems() == [
+        ("Zebra", "", "the title is late"),
         ("Zebra", "", "Bad gateway"),
         ("Zebra", "alpha / one (draft)", "No thanks"),
     ]

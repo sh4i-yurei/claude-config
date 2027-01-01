@@ -17,11 +17,37 @@ LIMIT_SECONDS = 60
 RECORD = "Set by program"
 VARIABLE = re.compile(r"\$(\w+)")
 
-BOARD = """query($owner: String!, $number: Int!, $after: String) {
+# What the board itself says: its title and its newest status update.
+SIGNS = """fragment Signs on ProjectV2 {
+ title
+ statusUpdates(first: 1, orderBy: {field: CREATED_AT, direction: DESC}) {
+  nodes { id status body creator { login } }
+ }
+}"""
+READ_SIGNS = (
+    """query($board: ID!) { node(id: $board) { ... on ProjectV2 { ...Signs } } }
+"""
+    + SIGNS
+)
+SET_TITLE = """mutation($board: ID!, $title: String!) {
+ updateProjectV2(input: {projectId: $board, title: $title}) { clientMutationId }
+}"""
+ADD_UPDATE = """mutation($board: ID!, $status: ProjectV2StatusUpdateStatus!, $body: String!) {
+ createProjectV2StatusUpdate(input: {projectId: $board, status: $status, body: $body}) {
+  clientMutationId
+ }
+}"""
+CHANGE_UPDATE = """mutation($update: ID!, $status: ProjectV2StatusUpdateStatus!, $body: String!) {
+ updateProjectV2StatusUpdate(input: {statusUpdateId: $update, status: $status, body: $body}) {
+  clientMutationId
+ }
+}"""
+BOARD = (
+    """query($owner: String!, $number: Int!, $after: String) {
  viewer { login }
  repositoryOwner(login: $owner) { ... on ProjectV2Owner {
   projectV2(number: $number) {
-   id public viewerCanUpdate
+   id public viewerCanUpdate ...Signs
    fields(first: 50) { nodes {
     ... on ProjectV2FieldCommon { id name dataType }
     ... on ProjectV2SingleSelectField { options { id name } }
@@ -54,7 +80,10 @@ BOARD = """query($owner: String!, $number: Int!, $after: String) {
    }
   }
  } }
-}"""
+}
+"""
+    + SIGNS
+)
 ISSUE = """query($url: URI!) { resource(url: $url) {
  ... on Issue { id number repository { nameWithOwner } }
 } }"""
@@ -147,10 +176,10 @@ class Written:
     untried: list
     # Seconds to leave GitHub alone, or None without a limit.
     wait: int | None = None
-    # When the board had been read, by the caller's clock.
-    read_at: datetime | None = None
     # Why the guard let nothing be planned or written.
     stopped: str = ""
+    # Cards that somebody moved while they were being written.
+    moved: list = field(default_factory=list)
 
 
 def shorten(text, limit):
@@ -345,6 +374,8 @@ class Plan:
         # What the service reports: (card, reason), and work not yet seen finished.
         self.problems = []
         self.unconfirmed = set()
+        # Cards whose work is gone, while how it ended isn't known.
+        self.waiting = []
 
     def repository(self, short_name):
         return next(
@@ -481,6 +512,7 @@ class Plan:
             self.unconfirmed.add(work)
             end = ended(*work)
             if end is None:
+                self.waiting.append(f"{name} (draft)")
                 return
             if end == "held":
                 self.hold(name)
@@ -596,23 +628,92 @@ def failed_request(error):
     return fault
 
 
-def look(address, bot, options):
-    """Read one board without a plan and return what would keep it from being written."""
+class Requests:
+    """The requests for one board, whose writes are a second apart."""
+
+    def __init__(self, gh):
+        self.gh = gh
+        self.started = False
+
+    def pace(self):
+        """Leave a second between two writes."""
+        if self.started:
+            time.sleep(1)
+        self.started = True
+
+    def read(self, query, **variables):
+        return graphql(query, **self.gh, **variables)["data"]
+
+    def write(self, query, **variables):
+        self.pace()
+        return self.read(query, **variables)
+
+
+@dataclass
+class Opened:
+    """One board as it was read, before anything is written to it."""
+
+    # The account that read it, and the one that may write it.
+    viewer: str
+    bot: str
+    board: dict
+    nodes: list
+    requests: Requests
+
+    def faults(self):
+        """Say what keeps the board from being written."""
+        if self.viewer != self.bot:
+            return [f"the GitHub account is {self.viewer}, not {self.bot}"]
+        faults = problems_with(self.board)
+        if not self.board["viewerCanUpdate"]:
+            faults.append(f"{self.bot} can't change it")
+        return faults
+
+    def may_be_signed(self):
+        """Say whether its title and header may be written, also without a column."""
+        return (
+            self.viewer == self.bot
+            and not self.board["public"]
+            and self.board["viewerCanUpdate"]
+        )
+
+    def title(self):
+        return self.board["title"]
+
+    def newest_update(self):
+        """Return the status update that GitHub shows at the top, or None."""
+        nodes = self.board["statusUpdates"]["nodes"]
+        return nodes[0] if nodes else None
+
+    def read_signs(self):
+        """Read the title and the newest status update again."""
+        found = self.requests.read(READ_SIGNS, board=self.board["id"])["node"]
+        self.board.update(title=found["title"], statusUpdates=found["statusUpdates"])
+
+    def set_title(self, title):
+        self.requests.write(SET_TITLE, board=self.board["id"], title=title)
+
+    def add_update(self, status, body):
+        self.requests.write(
+            ADD_UPDATE, board=self.board["id"], status=status, body=body
+        )
+
+    def change_update(self, update, status, body):
+        self.requests.write(CHANGE_UPDATE, update=update, status=status, body=body)
+
+
+def open_board(address, bot, options):
+    """Read one board, for writing it or only to know that it can be."""
     try:
-        viewer, board, _ = read_board(address["owner"], address["number"], options)
+        viewer, board, nodes = read_board(address["owner"], address["number"], options)
     except IssueError as error:
         raise failed_request(error) from error
-    if viewer != bot:
-        return [f"the GitHub account is {viewer}, not {bot}"]
-    problems = problems_with(board)
-    if not board["viewerCanUpdate"]:
-        problems.append(f"{bot} can't change it")
-    return problems
+    return Opened(viewer, bot, board, nodes, Requests(options))
 
 
 class Writer:
-    def __init__(self, board, gh):
-        self.gh = gh
+    def __init__(self, board, requests):
+        self.requests = requests
         fields = {entry["name"]: entry for entry in board["fields"]["nodes"] if entry}
         self.options = {
             option["name"]: option["id"] for option in fields["Status"]["options"]
@@ -624,17 +725,6 @@ class Writer:
             "outcomeField": fields["Outcome"]["id"],
             "recordField": fields[RECORD]["id"],
         }
-        self.started = False
-
-    def pace(self):
-        """Leave a second between two writes."""
-        if self.started:
-            time.sleep(1)
-        self.started = True
-
-    def request(self, query, variables):
-        self.pace()
-        return graphql(query, **self.gh, **variables)["data"]
 
     def apply(self, change):
         values = {
@@ -652,19 +742,19 @@ class Writer:
         }
         if not change.item_id:
             if change.issue_id:
-                self.pace()
-                values["item"] = add_card(values["board"], values["content"], **self.gh)
+                self.requests.pace()
+                values["item"] = add_card(
+                    values["board"], values["content"], **self.requests.gh
+                )
             else:
-                added = self.request(
+                added = self.requests.write(
                     CREATE_DRAFT,
-                    {key: values[key] for key in ("board", "title", "body")},
+                    **{key: values[key] for key in ("board", "title", "body")},
                 )
                 values["item"] = added["add"]["projectItem"]["id"]
         for batch in change.batches:
             if batch == ["status"] and change.item_id:
-                fresh = graphql(CARD_STATUS, **self.gh, item=change.item_id)["data"][
-                    "node"
-                ]
+                fresh = self.requests.read(CARD_STATUS, item=change.item_id)["node"]
                 if fresh is None or current(fresh, "status") != change.seen_status:
                     raise MovedDuringWrite
             fields = " ".join(f"{name}: {OPERATIONS[name]}" for name in batch)
@@ -673,56 +763,46 @@ class Writer:
                 f"${name}: {'String!' if name in ('title', 'body', 'option', 'asks', 'outcome', 'going', 'settled') else 'ID!'}"
                 for name in names
             )
-            self.request(
+            self.requests.write(
                 f"mutation({declarations}) {{ {fields} }}",
-                {name: values[name] for name in names},
+                **{name: values[name] for name in names},
             )
 
 
 def write_board(
     name,
-    address,
-    bot,
+    opened,
     repositories,
     cards,
     held,
     ended,
     dry_run,
     halted=lambda: False,
-    options=None,
     undo=frozenset(),
-    clock=lambda: None,
     guard=None,
 ):
-    """Make one board match the cards and return what was done.
+    """Make one opened board match the cards and return what was done.
 
     `ended` says how finished work ended, or None while that isn't known. `halted` is
-    asked before each card. `options` reach every request to GitHub. A card moved by
-    hand stays where it is unless `undo` has its move's name. `clock` gives the time
-    that the board was read at. `guard` is told how many cards in use the reading would
-    take out of use, and of how many; when it says so, nothing is planned or written.
+    asked before each card. A card moved by hand stays where it is unless `undo` has
+    its move's name. `guard` is told how many cards in use the reading would take out
+    of use, and of how many; when it says so, nothing is planned or written.
     """
-    options = options or {}
-    planning = False
+    bot, board, nodes = opened.bot, opened.board, opened.nodes
+    options = opened.requests.gh
+    problems = problems_with(board)
+    if not dry_run:
+        faults = opened.faults()
+        if opened.viewer != bot:
+            raise BoardError(faults[0])
+        if faults:
+            raise BoardError(f"{name} can't be written: {', '.join(faults)}")
     try:
-        viewer, board, nodes = read_board(address["owner"], address["number"], options)
-        read_at = clock()
-        problems = problems_with(board)
-        if not dry_run:
-            if viewer != bot:
-                raise BoardError(f"the GitHub account is {viewer}, not {bot}")
-            if not board["viewerCanUpdate"]:
-                problems.append(f"{bot} can't change it")
-            if problems:
-                raise BoardError(f"{name} can't be written: {', '.join(problems)}")
         if guard:
             gone, used = count_in_use(name, repositories, bot, nodes, cards, held)
             if guard(gone, used):
                 said = f"the reading would end {gone} of {used} cards in use"
-                return Written(
-                    problems, None, [], [], [], read_at=read_at, stopped=said
-                )
-        planning = True
+                return Written(problems, None, [], [], [], stopped=said)
         plan = make_plan(
             name,
             repositories,
@@ -737,11 +817,11 @@ def write_board(
         )
     except IssueError as error:
         fault = failed_request(error)
-        fault.planning = planning
+        fault.planning = True
         raise fault from error
 
-    made, failed, untried = [], [], []
-    writer = None if dry_run else Writer(board, options)
+    made, failed, untried, moved = [], [], [], []
+    writer = None if dry_run else Writer(board, opened.requests)
     wait = None
     for change in plan.changes:
         if dry_run:
@@ -752,17 +832,19 @@ def write_board(
             try:
                 writer.apply(change)
             except MovedDuringWrite:
+                moved.append(change)
                 plan.left.append(f"{change.label}: moved while it was being written")
             except IssueError as error:
                 failed.append((change, single_line(str(error))))
                 wait = limit_wait(error)
             else:
                 made.append(change)
-    return Written(problems, plan, made, failed, untried, wait, read_at)
+    return Written(problems, plan, made, failed, untried, wait, moved=moved)
 
 
 def sync(name, address, bot, repositories, cards, held, ended, dry_run):
-    written = write_board(name, address, bot, repositories, cards, held, ended, dry_run)
+    opened = open_board(address, bot, {})
+    written = write_board(name, opened, repositories, cards, held, ended, dry_run)
     plan = written.plan
     made = [
         f"  {change.label}: {', '.join(change.differences)}" for change in written.made

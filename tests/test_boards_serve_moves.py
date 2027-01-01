@@ -270,7 +270,10 @@ def test_07_a_card_that_cannot_be_put_back_is_tried_again_and_becomes_a_problem(
     for _ in range(17):
         writer.send(WORKS, filed=names(writer))
     assert len(names(writer)) == named
-    assert writer.problems() == [("Zebra", "alpha / one (draft)", "No thanks")]
+    assert writer.problems() == [
+        ("Zebra", "", "the title is late"),
+        ("Zebra", "alpha / one (draft)", "No thanks"),
+    ]
     github.refuse = {}
     writer.send(WORKS, filed=names(writer))
 
