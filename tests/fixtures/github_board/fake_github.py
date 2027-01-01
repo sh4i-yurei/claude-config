@@ -8,12 +8,23 @@ import itertools
 import json
 import subprocess
 
-from graphql import GraphQLError, OperationType, build_schema, graphql_sync
+from graphql import (
+    GraphQLError,
+    OperationType,
+    build_schema,
+    get_operation_ast,
+    graphql_sync,
+    parse,
+)
 
 SCHEMA = build_schema(
     """
     scalar URI
     scalar DateTime
+    scalar Date
+    scalar HTML
+    scalar BigInt
+    interface Node { id: ID! }
     enum ProjectV2ItemArchivedState { ARCHIVED NOT_ARCHIVED }
     enum ProjectV2FieldType { TITLE TEXT SINGLE_SELECT }
     enum IssueState { OPEN CLOSED }
@@ -40,8 +51,24 @@ SCHEMA = build_schema(
     type FieldConnection { nodes: [ProjectV2FieldConfiguration] }
     type PageInfo { hasNextPage: Boolean! endCursor: String }
     type ItemConnection { pageInfo: PageInfo! nodes: [ProjectV2Item] }
-    type ProjectV2 {
-      id: ID! public: Boolean! viewerCanUpdate: Boolean!
+    enum ProjectV2StatusUpdateStatus { INACTIVE ON_TRACK AT_RISK OFF_TRACK COMPLETE }
+    enum ProjectV2StatusUpdateOrderField { CREATED_AT }
+    enum OrderDirection { ASC DESC }
+    input ProjectV2StatusOrder {
+      field: ProjectV2StatusUpdateOrderField! direction: OrderDirection!
+    }
+    type ProjectV2StatusUpdate implements Node {
+      id: ID! body: String bodyHTML: HTML createdAt: DateTime! creator: Actor
+      fullDatabaseId: BigInt project: ProjectV2! startDate: Date
+      status: ProjectV2StatusUpdateStatus targetDate: Date updatedAt: DateTime!
+    }
+    type StatusUpdateConnection { nodes: [ProjectV2StatusUpdate] totalCount: Int! }
+    type ProjectV2 implements Node {
+      id: ID! title: String! public: Boolean! viewerCanUpdate: Boolean!
+      statusUpdates(
+        after: String, before: String, first: Int, last: Int,
+        orderBy: ProjectV2StatusOrder = {field: CREATED_AT, direction: DESC}
+      ): StatusUpdateConnection!
       fields(first: Int): FieldConnection!
       items(
         first: Int, after: String,
@@ -71,7 +98,7 @@ SCHEMA = build_schema(
       id: ID! url: URI! number: Int! repository: Repository!
     }
     union ProjectV2ItemContent = DraftIssue | Issue | PullRequest
-    type ProjectV2Item {
+    type ProjectV2Item implements Node {
       id: ID! isArchived: Boolean! createdAt: DateTime! content: ProjectV2ItemContent
       fieldValueByName(name: String!): ProjectV2ItemFieldValue
     }
@@ -79,7 +106,7 @@ SCHEMA = build_schema(
       viewer: User!
       repositoryOwner(login: String!): Organization
       resource(url: URI!): UniformResourceLocatable
-      node(id: ID!): ProjectV2Item
+      node(id: ID!): Node
     }
     input AddProjectV2DraftIssueInput { projectId: ID! title: String! body: String }
     input AddProjectV2ItemByIdInput { projectId: ID! contentId: ID! }
@@ -89,6 +116,22 @@ SCHEMA = build_schema(
     input ProjectV2FieldValue { text: String singleSelectOptionId: String }
     input UpdateProjectV2ItemFieldValueInput {
       projectId: ID! itemId: ID! fieldId: ID! value: ProjectV2FieldValue!
+    }
+    input UpdateProjectV2Input {
+      clientMutationId: String projectId: ID! title: String shortDescription: String
+      readme: String closed: Boolean public: Boolean
+    }
+    input CreateProjectV2StatusUpdateInput {
+      clientMutationId: String projectId: ID! startDate: Date targetDate: Date
+      status: ProjectV2StatusUpdateStatus body: String
+    }
+    input UpdateProjectV2StatusUpdateInput {
+      clientMutationId: String statusUpdateId: ID! startDate: Date targetDate: Date
+      status: ProjectV2StatusUpdateStatus body: String
+    }
+    type UpdateProjectV2Payload { clientMutationId: String projectV2: ProjectV2 }
+    type StatusUpdatePayload {
+      clientMutationId: String statusUpdate: ProjectV2StatusUpdate
     }
     type AddProjectV2DraftIssuePayload { clientMutationId: String projectItem: ProjectV2Item }
     type AddProjectV2ItemByIdPayload { clientMutationId: String item: ProjectV2Item }
@@ -100,6 +143,13 @@ SCHEMA = build_schema(
       updateProjectV2DraftIssue(input: UpdateProjectV2DraftIssueInput!): Payload
       updateProjectV2ItemFieldValue(input: UpdateProjectV2ItemFieldValueInput!): Payload
       clearProjectV2ItemFieldValue(input: ClearProjectV2ItemFieldValueInput!): Payload
+      updateProjectV2(input: UpdateProjectV2Input!): UpdateProjectV2Payload
+      createProjectV2StatusUpdate(
+        input: CreateProjectV2StatusUpdateInput!
+      ): StatusUpdatePayload
+      updateProjectV2StatusUpdate(
+        input: UpdateProjectV2StatusUpdateInput!
+      ): StatusUpdatePayload
     }
     """
 )
@@ -107,6 +157,12 @@ STATUSES = ("Backlog", "Ready", "In progress", "Blocked", "Waiting on me", "Done
 BOT = "board-bot"
 RECORD = "Set by program"
 TEXT_FIELDS = ("Asks", "Outcome", RECORD)
+# What changes the board itself and none of its cards.
+SIGNS = {
+    "updateProjectV2",
+    "createProjectV2StatusUpdate",
+    "updateProjectV2StatusUpdate",
+}
 
 
 class FakeGitHub:
@@ -114,6 +170,10 @@ class FakeGitHub:
         self.login = BOT
         self.owner = "sh4i-yurei"
         self.number = 1
+        self.board = "board"
+        self.title = "Zebra"
+        # The status updates, in the order in which they were made.
+        self.updates = []
         self.public = False
         self.can_update = True
         self.statuses = list(STATUSES)
@@ -122,10 +182,14 @@ class FakeGitHub:
         self.issues = {}
         self.ids = itertools.count(1)
         self.requests = []
+        # What was sent to change cards, and what to change the title or a status update.
         self.mutations = []
+        self.signs = []
         self.events = []
         self.refuse = {}
         self.before_read = {}
+        # What to do just before the title is read by itself.
+        self.before_title = None
         self.built_in_status = None
         # The headers of the answers, when they are asked for.
         self.headers = {"X-Ratelimit-Remaining": "4999"}
@@ -184,6 +248,29 @@ class FakeGitHub:
         item["fieldValueByName"] = lambda info, name: self._value(item, name)
         self.items.append(item)
         return item
+
+    def update(self, status, body="", by=BOT):
+        """Put a status update on the board, as an account does on its page."""
+        at = self.tick()
+        update = {
+            "__typename": "ProjectV2StatusUpdate",
+            "id": f"{self.board}-update-{next(self.ids)}",
+            "status": status,
+            "body": body,
+            "createdAt": at,
+            "updatedAt": at,
+            "creator": by and {"__typename": "User", "login": by},
+        }
+        self.updates.append(update)
+        return update
+
+    def header(self):
+        """Return the newest status update as (status, body, who made it), or None."""
+        if not self.updates:
+            return None
+        newest = max(self.updates, key=lambda update: update["createdAt"])
+        by = newest["creator"] and newest["creator"]["login"]
+        return newest["status"], newest["body"], by
 
     def tick(self):
         """Return the time of the next change, a second after the one before."""
@@ -251,7 +338,9 @@ class FakeGitHub:
         query = values.pop("query")
         self.requests.append(values)
         if "mutation" in query.split("{")[0]:
-            self.mutations.append(values)
+            operation = get_operation_ast(parse(query))
+            changed = {each.name.value for each in operation.selection_set.selections}
+            (self.signs if changed <= SIGNS else self.mutations).append(values)
             self.events.append("write")
         result = graphql_sync(
             SCHEMA, query, self, variable_values=values, middleware=[self]
@@ -294,23 +383,41 @@ class FakeGitHub:
         return next((each for each in self.issues.values() if each["url"] == url), None)
 
     def node(self, info, id):
+        if id == self.board:
+            if self.before_title:
+                self.before_title()
+            return self._project()
         item = next((each for each in self.items if each["id"] == id), None)
         if item and id in self.before_read:
             item["values"]["Status"] = self.before_read.pop(id)
-        return item
+        return item and {"__typename": "ProjectV2Item", **item}
 
     def _board(self, info, number):
         if number != self.number:
             raise GraphQLError(
                 f"Could not resolve to a ProjectV2 with the number {number}."
             )
+        return self._project()
+
+    def _project(self):
         return {
-            "id": "board",
+            "__typename": "ProjectV2",
+            "id": self.board,
+            "title": self.title,
+            "statusUpdates": self._updates,
             "public": self.public,
             "viewerCanUpdate": self.can_update,
             "fields": lambda info, first: {"nodes": self._fields()[:first]},
             "items": self._page,
         }
+
+    def _updates(self, info, orderBy, first=None):
+        assert first
+        newest_first = orderBy["direction"] == "DESC"
+        ordered = sorted(
+            self.updates, key=lambda update: update["createdAt"], reverse=newest_first
+        )
+        return {"nodes": ordered[:first], "totalCount": len(ordered)}
 
     def _fields(self):
         fields = [
@@ -364,14 +471,14 @@ class FakeGitHub:
         return {"__typename": "ProjectV2ItemFieldTextValue", "text": value}
 
     def _find(self, given, editing=True):
-        assert given["projectId"] == "board"
+        assert given["projectId"] == self.board
         item = next(each for each in self.items if each["id"] == given["itemId"])
         if editing and item["isArchived"]:
             raise GraphQLError("The item is archived and cannot be updated.")
         return item
 
     def addProjectV2DraftIssue(self, info, input):
-        assert input["projectId"] == "board"
+        assert input["projectId"] == self.board
         if not input["title"].strip() or len(input["title"]) > 1024:
             raise GraphQLError("Title is invalid")
         item = self.draft(
@@ -384,7 +491,7 @@ class FakeGitHub:
         return {"projectItem": item}
 
     def addProjectV2ItemById(self, info, input):
-        assert input["projectId"] == "board"
+        assert input["projectId"] == self.board
         issue = next(e for e in self.issues.values() if e["id"] == input["contentId"])
         for item in self.items:
             if item["content"] is issue:
@@ -426,3 +533,22 @@ class FakeGitHub:
     def clearProjectV2ItemFieldValue(self, info, input):
         self._find(input)["values"][input["fieldId"].removeprefix("field-")] = None
         return {}
+
+    def updateProjectV2(self, info, input):
+        assert input["projectId"] == self.board
+        assert set(input) == {"projectId", "title"}
+        if len(input["title"]) > 1024:
+            raise GraphQLError("Title is too long (maximum is 1024 characters)")
+        self.title = input["title"]
+        return {"projectV2": self._project()}
+
+    def createProjectV2StatusUpdate(self, info, input):
+        assert input["projectId"] == self.board
+        return {"statusUpdate": self.update(input["status"], input["body"], self.login)}
+
+    def updateProjectV2StatusUpdate(self, info, input):
+        update = next(
+            each for each in self.updates if each["id"] == input["statusUpdateId"]
+        )
+        update.update(status=input["status"], body=input["body"], updatedAt=self.tick())
+        return {"statusUpdate": update}

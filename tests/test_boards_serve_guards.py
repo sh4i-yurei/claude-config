@@ -181,7 +181,11 @@ def test_03_too_many_cards_at_once_are_left_alone(writer, github, cards, gone, s
     assert writer.problems() == []
     tick(writer, minutes=1)
     said = f"the reading would end {gone} of {cards} cards in use"
-    assert writer.problems() == ([("Zebra", "", said)] if stopped else [])
+    waiting = [
+        ("Zebra", f"alpha / w{number} (draft)", "how it ended isn't known yet")
+        for number in range(gone)
+    ]
+    assert writer.problems() == ([("Zebra", "", said)] if stopped else waiting)
 
 
 def test_03_work_whose_ending_is_known_counts_as_well(writer, github):
