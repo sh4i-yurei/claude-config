@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -106,6 +107,21 @@ def test_01_the_first_days_of_a_month_have_one_digit(writer, github):
     assert github.title == "Zebra (updated 2 Jan 03:06 UTC)"
 
 
+def test_01_the_title_uses_utc_when_the_service_runs_in_another_zone(
+    writer, github, monkeypatch
+):
+    if not hasattr(time, "tzset"):
+        pytest.skip("the platform cannot change its local time zone")
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", "UTC+5")
+            time.tzset()
+            writer.send(card())
+            assert github.title == "Zebra" + ENDING
+    finally:
+        time.tzset()
+
+
 def test_02_an_old_reading_is_not_made_newer_by_its_run(writer, github):
     writer.send(card())
     for _ in range(3):
@@ -164,6 +180,14 @@ def test_03_a_title_edited_during_the_run_keeps_the_edit(writer, github):
     github.before_title = lambda: setattr(github, "title", "New name")
     writer.send(card())
     assert github.title == "New name" + ENDING
+
+
+def test_03_an_exactly_full_title_edited_during_the_run_keeps_the_edit(writer, github):
+    github.title = "x" * (1024 - len(ENDING))
+    edited = "y" * (1024 - len(ENDING))
+    github.before_title = lambda: setattr(github, "title", edited)
+    writer.send(card())
+    assert github.title == edited + ENDING
 
 
 def test_03_a_title_that_says_it_by_now_is_not_written(writer, github):
@@ -300,6 +324,57 @@ def test_06_a_title_that_lost_its_room_during_the_run_stays(writer, github):
     github.before_title = lambda: setattr(github, "title", "x" * 1020)
     writer.send(card())
     assert signs_of(github) == ("x" * 1020, None)
+
+
+def test_14_a_newer_report_during_the_board_read_does_not_sign_the_old_run(
+    writer, github, monkeypatch
+):
+    read = FakeGitHub._board
+    once = False
+
+    def newer(self, info, number):
+        nonlocal once
+        board = read(self, info, number)
+        if not once:
+            once = True
+            writer.after(minutes=21)
+            assert writer.report()[0] == 200
+        return board
+
+    monkeypatch.setattr(FakeGitHub, "_board", newer)
+    writer.send()
+    assert signs_of(github) == ("Zebra", None)
+    assert writer.problems() == []
+
+
+def test_14_a_newer_report_during_the_second_sign_read_does_not_sign_the_old_run(
+    writer, github
+):
+    def newer():
+        writer.after(minutes=21)
+        assert writer.report()[0] == 200
+
+    github.before_title = newer
+    writer.send()
+    assert signs_of(github) == ("Zebra", None)
+    assert writer.problems() == []
+
+
+def test_14_a_newer_report_during_the_title_write_cannot_break_the_header(
+    writer, github, monkeypatch, capsys
+):
+    write = FakeGitHub.updateProjectV2
+
+    def newer(self, info, input):
+        answer = write(self, info, input)
+        writer.after(minutes=21)
+        assert writer.report()[0] == 200
+        return answer
+
+    monkeypatch.setattr(FakeGitHub, "updateProjectV2", newer)
+    writer.send()
+    assert github.title == "Zebra" + ENDING
+    assert "the header can't be written" not in capsys.readouterr().out
 
 
 def test_07_a_title_that_github_refuses_undoes_nothing(writer, github, capsys):
@@ -1258,7 +1333,26 @@ def test_24_a_fault_while_a_board_is_signed_stops_no_other(
     assert state(other) == "INACTIVE"
 
 
-def test_24_a_fault_while_moves_are_judged_stops_no_other(writer, github, monkeypatch):
+def test_24_a_recovered_sign_fault_does_not_keep_the_header_at_risk(
+    writer, github, monkeypatch
+):
+    with monkeypatch.context() as patch:
+        breaks(
+            patch,
+            writer.program.board_write.Opened,
+            "may_be_signed",
+            lambda opened: True,
+        )
+        writer.send(card())
+    assert github.header() is None
+    writer.send(card())
+    assert writer.problems() == []
+    assert github.header() == ON_TRACK
+
+
+def test_24_a_fault_while_moves_are_judged_stops_no_other(
+    writer, github, monkeypatch, capsys
+):
     other = two(writer, github, monkeypatch)
     breaks(
         monkeypatch,
@@ -1268,6 +1362,10 @@ def test_24_a_fault_while_moves_are_judged_stops_no_other(writer, github, monkey
     )
     cards = [card(), card("two", board="Apple")]
     minutes(writer, 16, *cards)
+    assert (
+        "Zebra: its moves can't be judged: ZeroDivisionError\n"
+        in capsys.readouterr().out
+    )
     assert signs_of(other) == ("Apple (updated 30 Dec 12:16 UTC)", ON_TRACK)
     assert ("Zebra", "", LATE) in writer.problems()
     assert github.header() == at_risk(LATE)
