@@ -7,6 +7,7 @@ import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+import runpy
 from unittest.mock import patch
 
 import pytest
@@ -121,3 +122,17 @@ def test_main_passes_everything_outside_a_seats_terminal_session(env):
 @pytest.mark.parametrize("text", NOT_AN_OBJECT)
 def test_main_says_when_it_cannot_read_the_input(text):
     assert called(text, SEAT) == (1, "", UNREADABLE)
+
+
+def test_the_program_ends_with_the_refusals_exit_code():
+    """The file run as a program, in this process: what ``main`` returns is the exit code."""
+    out, err = io.StringIO(), io.StringIO()
+    with (
+        patch.dict("os.environ", SEAT, clear=True),
+        patch("sys.stdin", io.StringIO(text_of(HIDDEN))),
+        redirect_stdout(out),
+        redirect_stderr(err),
+        pytest.raises(SystemExit) as ended,
+    ):
+        runpy.run_path(str(HOOK), run_name="__main__")
+    assert (ended.value.code, out.getvalue(), err.getvalue()) == (2, "", REFUSAL)
