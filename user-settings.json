@@ -38,6 +38,15 @@
             "command": "python3 ~/.claude/hooks/git-guard.py --agent claude"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/no-hidden-agents.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

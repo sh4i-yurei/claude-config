@@ -467,6 +467,19 @@ Setup registers `herdr-session-name.py` from `user-settings.json`.
 The hook prints `This session's herdr name is <name>.` into the session's context when
 herdr names it. It prints nothing when the session cannot be named.
 
+## No hidden agents in a seat
+
+Setup registers `no-hidden-agents.py` from `user-settings.json`, for every tool.
+
+A seat denies the Agent and Workflow tools, so that work runs as a labelled job in a pane. A
+skill that says `context: fork` still starts an agent, and `/code-review` is one. In a seat's
+own terminal session the hook refuses every tool to such an agent and tells it to stop, so
+those skills don't work there. Run the work as a job in a pane instead. Headless jobs and
+sessions outside a seat aren't affected.
+
+To undo it, revert the change and delete the entry that names `no-hidden-agents.py` from the
+live `~/.claude/settings.json` too.
+
 ## Counting a handoff's Codex cost
 
 Run this command from the repository root with a handoff's file name or path. It reads every
